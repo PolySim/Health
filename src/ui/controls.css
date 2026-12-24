@@ -1,0 +1,278 @@
+.workspace :is(.c-select, .c-date) {
+  position: relative;
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+}
+.workspace .c-select button.c-trigger {
+  width: 100%;
+  justify-content: space-between;
+  font-size: 1rem;
+  text-align: left;
+  background: white;
+  color: var(--ink);
+  font-weight: 450;
+  gap: 6px;
+  border-color: var(--field);
+}
+.workspace .c-select .c-trigger span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.workspace .c-trigger svg {
+  width: 17px;
+  color: var(--muted);
+}
+.workspace .c-trigger[aria-expanded='true'] svg {
+  transform: rotate(180deg);
+}
+.workspace .c-select .c-trigger:is([aria-expanded='true'], :enabled:hover) {
+  border-color: var(--accent);
+  background: white;
+}
+.workspace .c-select input.c-validation {
+  position: absolute;
+  inset: auto 0 0;
+  width: 1px;
+  height: 1px;
+  min-height: 0;
+  padding: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+.workspace .c-select .c-trigger[aria-invalid='true'],
+.workspace .c-date input:user-invalid {
+  border-color: #9c261d;
+}
+.workspace .w-person .c-select button.c-trigger {
+  background: transparent;
+  font-weight: 650;
+  border-color: transparent;
+  padding-inline: 5px;
+}
+.workspace .w-person .c-select button.c-trigger:hover {
+  background: var(--tint);
+}
+.workspace .w-line > .c-select:not(:first-child) {
+  min-width: 82px;
+}
+.workspace .c-date input[type='text'] {
+  padding-right: 39px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+}
+.workspace .c-date input:read-only {
+  color: var(--muted);
+  background: var(--paper);
+  padding-right: 6px;
+}
+.workspace .c-date button.c-open {
+  position: absolute;
+  right: 1px;
+  top: 1px;
+  width: 39px;
+  min-height: 42px;
+  padding: 0;
+  border: 0;
+  color: var(--accent);
+  background: transparent;
+}
+.workspace .c-date button.c-open:is(:hover, [aria-expanded='true']) {
+  background: var(--tint);
+}
+.workspace .w-dates .c-date input {
+  font-weight: 650;
+}
+.workspace .w-dates > button:hover {
+  background: var(--tint);
+}
+.workspace .w-row:has(> label .c-select) {
+  align-items: end;
+}
+.workspace .w-row > label:has(.c-select) {
+  max-width: 100%;
+}
+.workspace .w-fields:has(.c-date) {
+  grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+}
+.c-pop {
+  position: fixed;
+  inset: 0 auto auto 0;
+  opacity: 0;
+  z-index: 50;
+  background: white;
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: 0 12px 32px rgb(20 33 62 / 0.14);
+  max-width: calc(100vw - 16px);
+  max-height: var(--room, 90dvh);
+  overflow: auto;
+  overscroll-behavior: contain;
+  font:
+    500 1rem/1.35 'DM Sans Variable',
+    sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+.c-pop :focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.c-pop svg {
+  height: 18px;
+  width: 18px;
+  flex: none;
+}
+.c-menu {
+  padding: 5px;
+  width: max-content;
+  min-width: min(max(11rem, var(--anchor)), calc(100vw - 16px));
+  max-width: min(max(24rem, var(--anchor)), calc(100vw - 16px));
+  max-height: min(22rem, var(--room, 90dvh));
+}
+.c-menu input {
+  width: 100%;
+  position: sticky;
+  top: -5px;
+  background: white;
+  padding: 11px 12px;
+  border-bottom: 1px solid var(--line);
+  border-radius: 8px 8px 0 0;
+}
+.c-menu [role='option'],
+.c-menu p {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  justify-content: space-between;
+  min-height: 44px;
+  padding: 9px 12px;
+  border-radius: 8px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.c-menu [role='option'][aria-selected='true'] {
+  color: var(--deep);
+  font-weight: 700;
+  background: var(--tint);
+}
+.c-menu [role='option'][data-active='true'] {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.c-menu [role='option'][aria-disabled='true'],
+.c-calendar button:disabled {
+  color: var(--muted);
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.c-calendar {
+  width: 338px;
+  padding: 12px;
+}
+.c-calendar button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  min-width: 0;
+  border-radius: 8px;
+  height: 40px;
+}
+.c-month,
+.c-days,
+.c-footer {
+  display: grid;
+  align-items: center;
+}
+.c-month {
+  grid-template-columns: repeat(2, 34px) 1fr repeat(2, 34px);
+  margin-bottom: 6px;
+}
+.c-month button,
+.c-footer button {
+  color: var(--accent);
+}
+.c-month strong {
+  text-align: center;
+  font: 700 1.07rem/1.15 var(--display);
+  letter-spacing: -0.025em;
+}
+.c-month strong:first-letter {
+  text-transform: uppercase;
+}
+.c-days {
+  grid-template-columns: repeat(7, 1fr);
+  gap: 2px;
+}
+.c-days span {
+  text-align: center;
+  font-size: 0.81rem;
+  font-weight: 650;
+  color: var(--muted);
+  padding-block: 8px;
+}
+.c-days button {
+  position: relative;
+}
+.c-days button[data-outside='true'] {
+  color: var(--muted);
+}
+.c-days button[aria-current='date']::after {
+  content: '';
+  position: absolute;
+  bottom: 3px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.c-days button[aria-current='date'] {
+  color: var(--accent);
+  font-weight: 750;
+}
+.c-days button[aria-pressed='true'] {
+  background: var(--accent);
+  color: white;
+  font-weight: 700;
+}
+.c-days button[aria-pressed='true']:focus-visible {
+  outline-color: white;
+  outline-offset: -4px;
+}
+.c-footer {
+  display: flex;
+  border-top: 1px solid var(--line);
+  margin-top: 10px;
+  padding-top: 6px;
+  justify-content: space-between;
+}
+.c-footer button {
+  font-size: 0.9rem;
+  font-weight: 650;
+  padding-inline: 8px;
+}
+@media (hover: hover) {
+  .c-calendar button:enabled:not([aria-pressed='true']):hover,
+  .c-menu [role='option'][aria-disabled='false']:hover {
+    background: #eff3ff;
+    color: var(--deep);
+  }
+}
+@media (max-width: 355px) {
+  .c-calendar {
+    padding: 7px;
+  }
+  .c-month {
+    grid-template-columns: repeat(2, 31px) 1fr repeat(2, 31px);
+  }
+  .c-month strong {
+    font-size: 0.96rem;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .c-pop {
+    transition: opacity 0.12s ease-out;
+  }
+}

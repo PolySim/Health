@@ -1,0 +1,27 @@
+name: Cadence
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm format:check && pnpm lint
+      - run: pnpm build && pnpm check
+      - run: pnpm exec playwright install --with-deps chromium
+      - run: docker compose up -d --wait mailpit s3
+      - run: bash scripts/test-postgres.sh --e2e
+      - if: always()
+        run: docker compose down -v

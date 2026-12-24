@@ -1,0 +1,196 @@
+import { performance } from 'node:perf_hooks'
+import type { Page } from '@playwright/test'
+import {
+  activeProfile,
+  chooseOption,
+  combobox,
+  expect,
+  go,
+  profileHeading,
+  register,
+  seedDemo,
+  selectProfile,
+  signIn,
+  test,
+} from './fixtures'
+
+const date = '15/06/2030'
+const favorite = 'Dîner riz' // seedDemo in src/server/workspace.server.ts
+const dinner = (page: Page) =>
+  page.getByRole('article').filter({ has: page.getByRole('heading', { name: favorite, exact: true }) })
+const alexPlan = 'Riz 120 g · Poulet 150 g · Huile 10 g'
+const camillePlan = 'Riz 80 g · Tofu 120 g · Huile 10 g'
+
+async function checkDinner(page: Page, plan: string, actual?: string) {
+  const row = dinner(page)
+  await expect(row).toHaveCount(1)
+  await expect(row.getByText(`Prévu : ${plan}`, { exact: true })).toBeVisible()
+  await expect(row.getByText(actual ? 'Consommé' : 'Prévu', { exact: true })).toBeVisible()
+  if (actual) await expect(row.getByText(`Réel : ${actual}`, { exact: true })).toBeVisible()
+  else await expect(row.getByText(/^Réel :/)).toHaveCount(0)
+}
+
+async function energy(page: Page, actual: string, remaining: string, projection: string) {
+  const row = page
+    .getByTestId('daily-summary')
+    .getByRole('row')
+    .filter({ has: page.getByRole('rowheader', { name: /^Énergie/ }) })
+  await expect(row.getByRole('cell')).toHaveText([actual, remaining, projection])
+}
+
+async function adjustRice(page: Page, before: string, after: string) {
+  const row = dinner(page)
+  await row.getByRole('button', { name: 'Ajuster le réel' }).click()
+  const rice = row.getByLabel('Quantité de Riz', { exact: true })
+  await expect(rice).toHaveValue(before)
+  await rice.fill(after)
+  await row.getByRole('button', { name: 'Enregistrer le réel' }).click()
+  await expect(page.getByRole('status')).toContainText('Réel mis à jour.')
+}
+
+async function shopping(page: Page, amounts: Record<string, string>) {
+  const list = page.getByTestId('shopping-list')
+  await expect(list.getByRole('article')).toHaveCount(Object.keys(amounts).length)
+  for (const [ingredient, amount] of Object.entries(amounts)) {
+    const item = list
+      .getByRole('article')
+      .filter({ has: page.getByRole('checkbox', { name: ingredient, exact: true }) })
+    await expect(item.locator('strong')).toHaveText(amount)
+  }
+  if (!Object.keys(amounts).length)
+    await expect(list.getByRole('heading', { name: 'Aucun achat pour cette sélection' })).toBeVisible()
+}
+
+async function setupDemo(page: Page) {
+  await seedDemo(page)
+  await selectProfile(page, 'Alex')
+  await page.getByLabel('Date active').fill(date)
+  await expect(page.getByLabel('Date active')).toHaveValue(date)
+  await expect(page.getByTestId('daily-summary')).toBeVisible()
+}
+
+test('T03 – dîner favori partagé, réalisés et courses indépendants', async ({ page, request }, info) => {
+  await signIn(page, await register(page, request, 'Recette T03'))
+  await setupDemo(page)
+
+  await test.step('Planifier une seule fois les deux portions du favori en moins de 30 s', async () => {
+    const start = performance.now()
+    await go(page, 'Ajouter')
+    await expect(page.getByLabel('Date du repas')).toHaveValue(date)
+    await chooseOption(page, combobox(page, 'Repas favori'), favorite)
+    await page.getByRole('checkbox', { name: 'Camille', exact: true }).check()
+    await page.getByRole('button', { name: 'Prévisualiser', exact: true }).click()
+    if (process.env.CADENCE_VISUAL_EVIDENCE === 'true') {
+      await expect(page.getByRole('button', { name: 'Confirmer la planification' })).toBeVisible()
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+        page.viewportSize()!.width,
+      )
+      await page.screenshot({ path: info.outputPath('partage.png'), fullPage: true })
+    }
+    await page.getByRole('button', { name: 'Confirmer la planification' }).click()
+    await expect(profileHeading(page, 'Alex')).toBeVisible()
+    await checkDinner(page, alexPlan)
+    const elapsed = performance.now() - start
+    info.annotations.push({
+      type: 'planification',
+      description: `${Math.round(elapsed)} ms, hors configuration`,
+    })
+    expect(elapsed, 'Temps automatisé du clic Ajouter à la portion enregistrée (ms)').toBeLessThan(30_000)
+  })
+  const alexUrl = page.url()
+  await energy(page, '—', '690', '690')
+  await selectProfile(page, 'Camille')
+  await checkDinner(page, camillePlan)
+  await energy(page, '—', '538', '538')
+
+  const all = {
+    'Riz · cru': '200 g',
+    'Poulet · cru': '150 g',
+    'Tofu · égoutté': '120 g',
+    'Huile · tel que vendu': '20 g',
+  }
+  await go(page, 'Courses')
+  await expect(page.getByRole('checkbox', { name: 'Alex', exact: true })).toBeChecked()
+  await expect(page.getByRole('checkbox', { name: 'Camille', exact: true })).toBeChecked()
+  await shopping(page, all)
+
+  // Aujourd’hui resets the date, so revisit the recorded profile/date URL.
+  await page.goto(alexUrl)
+  await checkDinner(page, alexPlan)
+  await adjustRice(page, '120', '100')
+  await checkDinner(page, alexPlan, 'Riz 100 g · Poulet 150 g · Huile 10 g')
+  await energy(page, '620', '—', '620')
+  await go(page, 'Courses')
+  await shopping(page, { 'Riz · cru': '80 g', 'Tofu · égoutté': '120 g', 'Huile · tel que vendu': '10 g' })
+  await page.goto(alexUrl)
+  await selectProfile(page, 'Camille')
+  const camilleUrl = page.url()
+  await checkDinner(page, camillePlan)
+  await adjustRice(page, '80', '60')
+  await checkDinner(page, camillePlan, 'Riz 60 g · Tofu 120 g · Huile 10 g')
+  await energy(page, '468', '—', '468')
+
+  await page.reload()
+  await checkDinner(page, camillePlan, 'Riz 60 g · Tofu 120 g · Huile 10 g')
+  await adjustRice(page, '60', '50')
+  await checkDinner(page, camillePlan, 'Riz 50 g · Tofu 120 g · Huile 10 g')
+  await energy(page, '433', '—', '433')
+  await go(page, 'Courses')
+  // Reload to assert server state rather than the transient empty navigation placeholder.
+  await expect(page.getByRole('heading', { name: 'Courses', exact: true })).toBeVisible()
+  await page.reload()
+  await shopping(page, {})
+  await chooseOption(page, combobox(page, 'Repas inclus'), 'Plan original')
+  await shopping(page, all)
+  if (process.env.CADENCE_VISUAL_EVIDENCE === 'true') {
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      page.viewportSize()!.width,
+    )
+    await page.screenshot({ path: info.outputPath('courses.png'), fullPage: true })
+  }
+
+  await page.goto(camilleUrl)
+  await checkDinner(page, camillePlan, 'Riz 50 g · Tofu 120 g · Huile 10 g')
+  await dinner(page).getByText('Copier, déplacer ou supprimer', { exact: true }).click()
+  page.once('dialog', (dialog) => dialog.accept())
+  await dinner(page).getByRole('button', { name: 'Supprimer cette portion' }).click()
+  await expect(page.getByRole('status')).toContainText('Portion supprimée.')
+  await page.reload()
+  await expect(profileHeading(page, 'Camille')).toBeVisible()
+  await expect(dinner(page)).toHaveCount(0)
+  await energy(page, '—', '—', '—')
+  await selectProfile(page, 'Alex')
+  await checkDinner(page, alexPlan, 'Riz 100 g · Poulet 150 g · Huile 10 g')
+  await energy(page, '620', '—', '620')
+  await go(page, 'Courses')
+  await expect(page.getByRole('heading', { name: 'Courses', exact: true })).toBeVisible()
+  await page.reload()
+  await shopping(page, {})
+  await chooseOption(page, combobox(page, 'Repas inclus'), 'Plan original')
+  await shopping(page, { 'Riz · cru': '120 g', 'Poulet · cru': '150 g', 'Huile · tel que vendu': '10 g' })
+})
+
+const water = (page: Page) =>
+  page.getByRole('heading', { name: 'Eau', exact: true }).locator('../..').locator('strong')
+
+test('T02 – volumes d’eau isolés par profil dans deux onglets', async ({ page, request, context }) => {
+  await signIn(page, await register(page, request, 'Recette T02'))
+  await setupDemo(page)
+  const other = await context.newPage()
+  await other.goto(page.url())
+  await selectProfile(other, 'Camille')
+  await expect(water(page)).toHaveText('Non renseignée')
+  await expect(water(other)).toHaveText('Non renseignée')
+
+  await page.getByRole('button', { name: '+ 250 ml', exact: true }).click()
+  await expect(water(page)).toHaveText('250 ml')
+  await other.getByRole('button', { name: '+ 500 ml', exact: true }).click()
+  await expect(water(other)).toHaveText('500 ml')
+  await Promise.all([page.reload(), other.reload()])
+  await expect(profileHeading(page, 'Alex')).toBeVisible()
+  await expect(profileHeading(other, 'Camille')).toBeVisible()
+  await expect(water(page)).toHaveText('250 ml')
+  await expect(water(other)).toHaveText('500 ml')
+  await expect(activeProfile(page)).toHaveText('Alex')
+  await expect(activeProfile(other)).toHaveText('Camille')
+})

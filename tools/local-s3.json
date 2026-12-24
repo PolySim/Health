@@ -1,0 +1,34 @@
+{
+  "identities": [
+    {
+      "name": "cadence-fixture-bootstrap",
+      "credentials": [
+        {
+          "accessKey": "cadence-fixture-admin",
+          "secretKey": "cadence-fixture-admin-secret"
+        }
+      ],
+      "actions": ["Admin"]
+    },
+    {
+      "name": "cadence-fixture-export",
+      "credentials": [
+        {
+          "accessKey": "cadence-fixture-export",
+          "secretKey": "cadence-fixture-export-secret"
+        }
+      ],
+      "actions": ["Read:cadence-exports-local", "Write:cadence-exports-local", "List:cadence-exports-local"]
+    },
+    {
+      "name": "cadence-fixture-media",
+      "credentials": [
+        {
+          "accessKey": "cadence-fixture-media",
+          "secretKey": "cadence-fixture-media-secret"
+        }
+      ],
+      "actions": ["Read:cadence-media-local", "Write:cadence-media-local", "List:cadence-media-local"]
+    }
+  ]
+}

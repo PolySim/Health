@@ -1,0 +1,235 @@
+@import 'tailwindcss' theme(static) source('./');
+@import './ui/controls.css';
+@import '@fontsource-variable/dm-sans/index.css';
+@import '@fontsource-variable/space-grotesk/index.css';
+:root {
+  --ink: #14213e;
+  --muted: #505d74;
+  --accent: #193fbe;
+  --deep: #102d91;
+  --tint: #e5edff;
+  --line: #cbd1db;
+  --field: #788399;
+  --paper: #faf9f4;
+  --surface: #fff;
+  --display: 'Space Grotesk Variable', sans-serif;
+  font-family: 'DM Sans Variable', sans-serif;
+  background: var(--paper);
+  color: var(--ink);
+  accent-color: var(--accent);
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font: 700 1.65rem/1 var(--display);
+  letter-spacing: -0.04em;
+  color: var(--accent);
+}
+.brand svg {
+  width: 36px;
+  height: 30px;
+}
+.account-page {
+  min-height: 100svh;
+  display: grid;
+  place-items: center;
+  align-content: center;
+  gap: 16px;
+  padding: 24px;
+  overflow-wrap: anywhere;
+}
+.account-page:has(.cover) {
+  grid-template-columns: 1fr 1fr;
+  padding: 0;
+  gap: 0;
+  align-content: stretch;
+}
+.cover {
+  position: relative;
+  align-self: stretch;
+  width: 100%;
+  overflow: hidden;
+  background: var(--accent);
+  color: #fff9e9;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: clamp(28px, 4vw, 70px);
+}
+.cover > svg {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  inset: 0;
+}
+.cover .brand,
+.cover-caption {
+  position: relative;
+  z-index: 1;
+  color: inherit;
+  width: fit-content;
+  background: var(--accent);
+  padding: 6px 10px;
+  margin: -6px -10px;
+}
+.cover .brand {
+  font-size: 2rem;
+}
+.cover-caption {
+  font-weight: 650;
+  font-size: 1.125rem;
+  align-self: flex-end;
+}
+.account-page section {
+  width: min(100%, 29rem);
+  min-width: 0;
+}
+.cover + section {
+  width: min(100% - 64px, 25rem);
+  padding-block: 48px;
+}
+.cover + section .brand {
+  display: none;
+}
+.account-page h1 {
+  font: 700 clamp(2.2rem, 4vw, 3.35rem)/1.02 var(--display);
+  letter-spacing: -0.04em;
+  text-wrap: balance;
+  margin: 32px 0;
+}
+.cover + section h1 {
+  margin-top: 0;
+}
+.account-page p {
+  margin-block: 14px;
+  color: var(--muted);
+}
+.account-page form,
+.account-page label,
+.password-control {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+  font-size: 0.94rem;
+  font-weight: 650;
+}
+.account-page form {
+  gap: 20px;
+  margin-block: 20px 10px;
+}
+.account-page input:not([type='checkbox']) {
+  background: white;
+  border: 1px solid var(--field);
+  border-radius: 8px;
+  min-height: 50px;
+  min-width: 0;
+  width: 100%;
+  padding: 10px 14px;
+  font-size: 1rem;
+  font-weight: 450;
+}
+.account-page input[type='checkbox'] {
+  width: 20px;
+  height: 20px;
+  flex: none;
+}
+.account-page button,
+.account-page a {
+  min-height: 44px;
+  color: var(--accent);
+  font-weight: 650;
+  cursor: pointer;
+  font-size: 0.94rem;
+  text-underline-offset: 4px;
+}
+.account-page button:hover {
+  text-decoration: underline;
+}
+.account-page button[type='submit'] {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  min-height: 52px;
+  color: white;
+  background: var(--accent);
+  border-radius: 8px;
+  padding: 12px;
+  margin-top: 6px;
+  font-size: 1rem;
+  text-decoration: none;
+}
+.account-page button[type='submit']:hover {
+  background: var(--deep);
+}
+.account-page button:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+.account-page :focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 3px;
+}
+.account-page [role='alert'] {
+  color: #972f1a;
+}
+.account-page [role='status'] {
+  color: var(--deep);
+}
+.account-links {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 12px;
+}
+.password-field {
+  position: relative;
+}
+.account-page .password-field input:not([type='checkbox']) {
+  padding-right: 52px;
+}
+.password-field button {
+  position: absolute;
+  inset: 3px 3px 3px auto;
+  width: 44px;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+}
+.password-field svg,
+.account-page button svg {
+  width: 20px;
+  height: 20px;
+}
+@media (max-width: 760px) {
+  .account-page:has(.cover) {
+    grid-template-columns: 100%;
+    grid-template-rows: auto 1fr;
+    align-items: start;
+  }
+  .cover {
+    height: clamp(100px, 21svh, 200px);
+    padding: 24px;
+    justify-content: center;
+  }
+  .cover > svg {
+    width: 56%;
+    left: auto;
+    right: -5%;
+    height: 140%;
+    top: -20%;
+  }
+  .cover .brand {
+    font-size: 1.4rem;
+  }
+  .cover-caption {
+    align-self: start;
+    font-size: 0.9rem;
+    margin-top: 0;
+  }
+  .cover + section {
+    width: min(100% - 40px, 25rem);
+    padding-block: 36px;
+  }
+}

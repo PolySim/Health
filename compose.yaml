@@ -1,0 +1,42 @@
+name: cadence-local
+services:
+  postgres:
+    image: postgres:17@sha256:1b1eb5b6a5814539681da4115da7c68dba070af277f94e0a771b05d3b2ff4b3a
+    environment:
+      POSTGRES_USER: cadence
+      POSTGRES_PASSWORD: cadence_local_fixture
+      POSTGRES_DB: cadence
+    ports:
+      - '127.0.0.1:55372:5432'
+    volumes:
+      - postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U cadence -d cadence']
+      interval: 2s
+      timeout: 2s
+      retries: 20
+  mailpit:
+    image: axllent/mailpit@sha256:1f1a10999bb1ff72519f4d2693b1e08d878dd90f3beeb6abb5ecf1889f960721
+    ports:
+      - '127.0.0.1:5125:1025'
+      - '127.0.0.1:5825:8025'
+  s3:
+    image: chrislusf/seaweedfs:4.13@sha256:803e0f9f4a190319e39c2b226e15e75bf0ff78d00fe3e2806c38850ca81eb8a7
+    command:
+      [
+        'server',
+        '-s3',
+        '-ip=s3',
+        '-dir=/data',
+        '-volume.max=24',
+        '-master.volumeSizeLimitMB=256',
+        '-s3.config=/etc/seaweedfs/cadence.json',
+      ]
+    ports:
+      - '127.0.0.1:5833:8333'
+    volumes:
+      - objects:/data
+      - ./tools/local-s3.json:/etc/seaweedfs/cadence.json:ro
+volumes:
+  postgres:
+  objects:

@@ -1,0 +1,66 @@
+import { chooseOption, combobox, expect, go, profileHeading, register, signIn, test } from './fixtures'
+
+const date = '28/03/2026'
+
+test('Objectifs facultatifs : parcours manuel, aperçu de référence puis confirmation', async ({
+  page,
+  request,
+}) => {
+  await signIn(page, await register(page, request, 'Compte objectifs fictif'))
+  await page.getByLabel('Mon prénom ou pseudonyme').fill('Profil objectifs fictif')
+  await page.getByRole('button', { name: 'Créer mon profil', exact: true }).click()
+  await expect(profileHeading(page, 'Profil objectifs fictif')).toBeVisible()
+  await go(page, 'Réglages')
+  await page.getByLabel('Date active').fill(date)
+  await expect(page.getByRole('heading', { name: 'Objectifs de Profil objectifs fictif' })).toBeVisible()
+  const minimum = page.getByLabel('Énergie minimum', { exact: true })
+  const restrictions = page.getByLabel('Restrictions strictes, séparées par une virgule')
+  await minimum.fill('2000')
+  await restrictions.fill('sésame')
+  await page.getByRole('button', { name: 'Enregistrer les objectifs', exact: true }).click()
+  await expect(page.getByText('Objectifs et restrictions enregistrés.', { exact: true })).toBeVisible()
+
+  await page.getByText('Estimer mes objectifs (facultatif)', { exact: true }).press('Enter')
+  const calculate = page.getByRole('button', { name: 'Calculer un aperçu' })
+  await expect(calculate).toHaveCount(0)
+  await expect(minimum).toBeVisible()
+  const eligibility = combobox(page, 'L’équation s’applique-t-elle à vous ?')
+  await chooseOption(page, eligibility, 'Oui, je suis adulte sans situation particulière (ex. grossesse)')
+  await expect(eligibility).toHaveAttribute('data-value', 'yes')
+  await expect(combobox(page, 'Source du poids')).toHaveCount(0)
+  await page.getByLabel('Âge au jour choisi (ans)').fill('30')
+  await page.getByLabel('Taille (cm)').fill('170')
+  const restingConstant = combobox(page, 'Constante de l’équation de repos')
+  await chooseOption(page, restingConstant, '−161 (femme)')
+  await expect(restingConstant).toHaveAttribute('data-value', 'femme')
+  await page.getByLabel('Poids (kg)').fill('64')
+  await expect(page.getByLabel('Date de mesure')).toHaveValue(date)
+  await page.getByRole('checkbox', { name: /J’accepte d’utiliser ces données/ }).check()
+  await calculate.click()
+  await expect(page.getByRole('heading', { name: 'Estimation de repos' })).toBeFocused()
+  await expect(page.getByText(/1\s391,5 kcal\/j au repos/)).toBeVisible()
+  const confirm = page.getByRole('button', { name: 'Confirmer ces objectifs' })
+  await expect(confirm).toHaveCount(0)
+  await expect(minimum).toHaveValue('2000')
+  await page.getByRole('button', { name: 'Modifier ou recalculer' }).click()
+  await page.getByText('Macronutriments et eau (facultatif)', { exact: true }).click()
+  await page.getByLabel('Protéines (g/kg)').fill('1,6')
+  await page.getByLabel('Glucides (g/kg)').fill('5')
+  await page.getByLabel('Lipides (g)', { exact: true }).fill('90')
+  await calculate.click()
+  await expect(page.getByRole('heading', { name: /Objectifs proposés à partir du/ })).toBeFocused()
+  await expect(page.getByText(/Énergie : 2\s499,6 kcal\/j/)).toBeVisible()
+  await expect(page.getByText(/Protéines : 102,4 g\/j/)).toBeVisible()
+  await expect(minimum).toHaveValue('2000')
+  expect(
+    await page.locator('.workspace').evaluate((node) => node.scrollWidth - node.clientWidth),
+  ).toBeLessThanOrEqual(1)
+
+  await confirm.click()
+  await expect(minimum).toHaveValue('2499.6')
+  await expect(page.getByLabel('Énergie maximum', { exact: true })).toHaveValue('2499.6')
+  await expect(restrictions).toHaveValue('sésame')
+  await expect(page.getByText(/Dernière version applicable : proposition assistée confirmée/)).toBeVisible()
+  await page.reload()
+  await expect(minimum).toHaveValue('2499.6')
+})
