@@ -11,7 +11,11 @@ export type Props = {
   account: string
   settingsExtra?: ReactNode
 }
-export type Run = (command: Command, success?: (feedback: Feedback) => void) => void
+export type Run = (
+  command: Command,
+  success?: (feedback: Feedback) => void,
+  failure?: (message: string) => void,
+) => void
 export const labels = {
   kcal: 'Énergie',
   protein: 'Protéines',

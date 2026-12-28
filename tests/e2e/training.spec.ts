@@ -11,8 +11,8 @@ test('Séances manuelles : modèle privé, prévu/réalisé, consentement et ann
   await page.getByRole('button', { name: 'Créer mon profil', exact: true }).click()
   await expect(profileHeading(page, 'Profil sport fictif')).toBeVisible()
   await go(page, 'Réglages')
-  await page.getByRole('checkbox', { name: /J’accepte d’activer le journal/ }).check()
-  await page.getByRole('button', { name: 'Activer mon journal' }).click()
+  await page.getByRole('checkbox', { name: /J’accepte le suivi de santé distinct/ }).check()
+  await page.getByRole('button', { name: 'Autoriser le suivi de santé' }).click()
   await expect(page.getByText('Journal de santé activé.', { exact: true })).toBeVisible()
 
   await go(page, 'Séances')

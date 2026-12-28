@@ -1,6 +1,6 @@
 # Cadence · Nutrition et sport
 
-Carnet de planification du foyer : repas et séances, portions indépendantes, suivi du réalisé, courses et bilans. Application en français, sans service d’IA ni appareil connecté.
+Carnet de planification du foyer : repas et séances, portions indépendantes, suivi du réalisé, bilans et journal SII facultatif. Application en français, sans service d’IA ni appareil connecté.
 
 ## Démarrer en local
 
@@ -20,8 +20,12 @@ Ouvrir [Cadence](http://127.0.0.1:3121/), créer un compte avec une adresse fict
 
 1. Dans le foyer vide, choisir **Charger les données de démonstration**, puis **Ajouter**.
 2. Choisir **Dîner riz**, cocher **Camille**, prévisualiser et confirmer. Les deux portions utilisent des compositions distinctes.
-3. Ouvrir **Courses** : riz cru 200 g, poulet 150 g, tofu 120 g et huile 20 g. Valider Alex puis ajuster le riz réel de Camille à 60 g : son prévu reste à 80 g. Le **Plan original** reste disponible dans les courses.
+3. Valider Alex puis ajuster le riz réel de Camille à 60 g : son prévu reste à 80 g. L’écran Courses a été retiré ; le calcul des courses reste testé côté serveur et les stocks et coches restent dans la sauvegarde du compte.
 4. Dans **Réglages** → **Dossier pour un tiers**, demander l’archive du profil actif. [Exemple ZIP synthétique](docs/exemples/dossier-individuel-synthetique.zip).
+
+### Noter ses symptômes digestifs
+
+Sur votre propre profil, ouvrez **Réglages** → **Journal SII** et acceptez la notice si vous souhaitez l’activer. **Journal SII** permet plusieurs observations par jour. Il ne propose ni diagnostic ni traitement. Le retrait efface ces observations et ferme l’accès aux sauvegardes du compte déjà demandées, sans modifier l’ancien journal ni les notes de séance.
 
 ## Vérifier
 

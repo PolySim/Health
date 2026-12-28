@@ -1,6 +1,6 @@
 import { Select, Choice } from './select'
 import { DateField } from './date-field'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { Check, Plus, Trash2 } from 'lucide-react'
 import {
   inactiveCompositionRefs,
@@ -12,7 +12,7 @@ import {
   type Profile,
   type Workspace,
 } from '../contracts'
-import { amount, composition, decimal, numeric, submit, title, type Run } from './common'
+import { amount, composition, decimal, fmt, numeric, submit, title, type Run } from './common'
 
 type Editor = { data: Workspace; lines: Line[]; change: (lines: Line[]) => void; foodOnly?: boolean }
 export function Lines({ data, lines, change, foodOnly }: Editor) {
@@ -82,6 +82,7 @@ export function Lines({ data, lines, change, foodOnly }: Editor) {
             <input
               {...numeric}
               required
+              aria-invalid={!positive(l)}
               aria-label={`Quantité de ${name}`}
               value={l.quantity}
               onChange={(e) => update({ quantity: e.target.value })}
@@ -106,6 +107,9 @@ export function Lines({ data, lines, change, foodOnly }: Editor) {
             >
               <Trash2 />
             </button>
+            {!positive(l) && (
+              <small className="w-quantity-error">Saisissez une quantité supérieure à zéro.</small>
+            )}
             {unknown && <small style={{ gridColumn: '1/-1' }}>Allergènes : composition à vérifier</small>}
           </div>
         )
@@ -129,9 +133,8 @@ export function Lines({ data, lines, change, foodOnly }: Editor) {
   )
 }
 export const clean = (lines: Line[]) => lines.map((l) => ({ ...l, quantity: decimal(l.quantity) }))
-const valid = (lines: Line[]) =>
-  lines.length > 0 &&
-  lines.every((l) => /^\d+([.,]\d+)?$/.test(l.quantity) && Number(decimal(l.quantity)) > 0)
+const positive = (l: Line) => /^\d+([.,]\d+)?$/.test(l.quantity) && Number(decimal(l.quantity)) > 0
+const valid = (lines: Line[]) => lines.length > 0 && lines.every(positive)
 function combined(draft: Draft) {
   const items = new Map<string, Line>()
   for (const l of draft.portions.flatMap((p) => p.lines)) {
@@ -168,6 +171,23 @@ export function Planner({ data, profile, date, run, finish, source, actual }: Se
   })
   const [active, setActive] = useState(profile.id)
   const [preview, setPreview] = useState<{ draft: Draft; feedback: Feedback; key: string }>()
+  const editor = useRef<HTMLDivElement>(null)
+  function editPortion(id: string) {
+    setActive(id)
+    requestAnimationFrame(() => {
+      const target =
+        editor.current?.querySelector<HTMLInputElement>('input[aria-invalid="true"]') ??
+        editor.current?.querySelector<HTMLElement>('.w-line input, .w-stack > .c-select button:enabled')
+      if (target) target.focus()
+      else {
+        const form = document.querySelector<HTMLDetailsElement>('#premier-aliment')
+        if (form) {
+          form.open = true
+          form.querySelector('input')?.focus()
+        }
+      }
+    })
+  }
   const current = draft.portions.find((p) => p.profileId === active)!
   const preset = data.favorites.find((f) => f.id === draft.favoriteId)
   const person = (id: string) => people.find((p) => p.id === id)
@@ -210,7 +230,12 @@ export function Planner({ data, profile, date, run, finish, source, actual }: Se
       })}
     >
       <section className="w-stack">
-        <h2>Menu et horaire</h2>
+        <div className="w-between">
+          <h2>Menu et horaire</h2>
+          <div className="w-shortcuts">
+            <a href="#preparation">À préparer</a>
+          </div>
+        </div>
         {!!data.favorites.length && (
           <label>
             Repas favori
@@ -293,7 +318,7 @@ export function Planner({ data, profile, date, run, finish, source, actual }: Se
             )}
           </div>
         </details>
-        <h2>Pour qui ?</h2>
+        <h2 className="w-entry">Pour qui ?</h2>
         <div className="w-row">
           {people.map((p) => {
             const selected = draft.portions.some((x) => x.profileId === p.id)
@@ -310,47 +335,95 @@ export function Planner({ data, profile, date, run, finish, source, actual }: Se
             )
           })}
         </div>
-        <div className="w-row">
-          {draft.portions.map((p) => (
-            <button
-              type="button"
-              key={p.profileId}
-              aria-pressed={active === p.profileId}
-              onClick={() => setActive(p.profileId)}
-            >
-              Portion de {person(p.profileId)?.name}
-            </button>
-          ))}
+        <div className="w-stack" ref={editor}>
+          {draft.portions.length === 1 ? (
+            <h3>Portion de {person(active)?.name}</h3>
+          ) : (
+            <div className="w-row w-portions" role="group" aria-label="Portion à modifier">
+              {draft.portions.map((p) => (
+                <button
+                  type="button"
+                  key={p.profileId}
+                  aria-pressed={active === p.profileId}
+                  onClick={() => setActive(p.profileId)}
+                >
+                  Portion de {person(p.profileId)?.name}
+                  <span>
+                    {valid(p.lines)
+                      ? `${p.lines.length} ingrédient${p.lines.length > 1 ? 's' : ''}`
+                      : 'À compléter'}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+          {!!person(active)?.restrictions.length && (
+            <p className="w-warning">Restrictions : {person(active)?.restrictions.join(', ')}</p>
+          )}
+          <Lines
+            data={data}
+            lines={current.lines}
+            change={(lines) =>
+              patch({ portions: draft.portions.map((p) => (p === current ? { ...p, lines } : p)) })
+            }
+          />
         </div>
-        {!!person(active)?.restrictions.length && (
-          <p className="w-warning">Restrictions : {person(active)?.restrictions.join(', ')}</p>
-        )}
-        <Lines
-          data={data}
-          lines={current.lines}
-          change={(lines) =>
-            patch({ portions: draft.portions.map((p) => (p === current ? { ...p, lines } : p)) })
-          }
-        />
       </section>
       <section className="w-panel w-stack">
-        <h2>À préparer</h2>
-        <p>
-          {ready
-            ? composition(data, combined(draft))
-            : 'Ajoutez une quantité positive pour chaque ingrédient et chaque personne.'}
-        </p>
+        <div className="w-between">
+          <h2 id="preparation" tabIndex={-1}>
+            À préparer
+          </h2>
+          <strong>{draft.time}</strong>
+        </div>
+        {ready && (
+          <ul className="w-prep">
+            {combined(draft).map((line) => (
+              <li key={line.ref + line.unit}>
+                <span>{title(data, line) ?? 'Référence indisponible'}</span>
+                <strong>
+                  {fmt(line.quantity)} {line.unit}
+                </strong>
+              </li>
+            ))}
+          </ul>
+        )}
         {draft.portions.map((p) => {
           const total = preview?.feedback.totals?.find((t) => t.profileId === p.profileId)?.total
           return (
             <div className="w-entry" key={p.profileId}>
-              <strong>{person(p.profileId)?.name}</strong>
-              <p>{composition(data, clean(p.lines))}</p>
+              <div className="w-between">
+                <strong>{person(p.profileId)?.name}</strong>
+                <button type="button" className="quiet" onClick={() => editPortion(p.profileId)}>
+                  {valid(p.lines)
+                    ? 'Modifier'
+                    : p.lines.length
+                      ? 'Corriger la quantité'
+                      : data.foods.some((food) => food.status === 'active')
+                        ? 'Ajouter un ingrédient'
+                        : 'Créer un aliment'}
+                </button>
+              </div>
+              {valid(p.lines) && draft.portions.length > 1 && <p>{composition(data, clean(p.lines))}</p>}
               {total && (
-                <p>
-                  {amount(total, 'kcal')} kcal · Protéines {amount(total, 'protein')} g · Glucides{' '}
-                  {amount(total, 'carbs')} g · Lipides {amount(total, 'fat')} g
-                </p>
+                <dl className="w-macros">
+                  <div>
+                    <dt>Énergie</dt>
+                    <dd>{amount(total, 'kcal')} kcal</dd>
+                  </div>
+                  <div>
+                    <dt>Protéines</dt>
+                    <dd>{amount(total, 'protein')} g</dd>
+                  </div>
+                  <div>
+                    <dt>Glucides</dt>
+                    <dd>{amount(total, 'carbs')} g</dd>
+                  </div>
+                  <div>
+                    <dt>Lipides</dt>
+                    <dd>{amount(total, 'fat')} g</dd>
+                  </div>
+                </dl>
               )}
             </div>
           )

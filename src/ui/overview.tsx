@@ -1,7 +1,7 @@
 import { Select, Choice } from './select'
 import { DateField } from './date-field'
 import { useEffect, useRef, useState } from 'react'
-import { Droplets, Printer, Plus } from 'lucide-react'
+import { Droplets, Plus } from 'lucide-react'
 import {
   calendarBatchLimit,
   calendarRange,
@@ -415,9 +415,11 @@ export function Day({
           >
             {s?.closed ? 'Rouvrir la journée' : 'Clôturer la journée'}
           </button>
-          <button className="quiet" onClick={() => navigate('journal')}>
-            Ouvrir le journal
-          </button>
+          {profile.siiJournal === 'enabled' && (
+            <button className="quiet" onClick={() => navigate('journal')}>
+              Ouvrir le journal SII
+            </button>
+          )}
         </div>
       </div>
     </div>
@@ -1358,136 +1360,6 @@ export function Insights({ data, navigate, profile, view, run }: Context) {
           </section>
         )}
       </div>
-    </div>
-  )
-}
-export function Shopping({ data, view, navigate, run }: Context) {
-  const people = data.profiles.filter((p) => !p.archived)
-  const selected = view.profileIds?.length ? view.profileIds : people.map((p) => p.id)
-  const [stock, setStock] = useState<Record<string, string>>({})
-  const aisles = [...new Set(data.shopping.map((i) => i.aisle))].sort((a, b) => a.localeCompare(b, 'fr'))
-  return (
-    <div className="w-shopping">
-      <section className="w-panel w-stack">
-        <div className="w-between">
-          <h2>Périmètre</h2>
-          <a href="#shopping-items" className="w-list-link">
-            Voir la liste
-          </a>
-        </div>
-        <form
-          className="w-stack"
-          onSubmit={submit((get) => navigate('shopping', { from: get('from'), to: get('to') }))}
-        >
-          <div className="w-fields">
-            <label>
-              Du
-              <DateField name="from" required defaultValue={view.from ?? view.date} />
-            </label>
-            <label>
-              Au
-              <DateField name="to" required defaultValue={view.to ?? view.date} />
-            </label>
-          </div>
-          <button>Appliquer les dates</button>
-        </form>
-        <div className="w-row">
-          {people.map((p) => (
-            <label key={p.id} className="w-check">
-              <input
-                type="checkbox"
-                checked={selected.includes(p.id)}
-                disabled={selected.length === 1 && selected[0] === p.id}
-                onChange={(e) =>
-                  navigate('shopping', {
-                    profileIds: e.target.checked ? [...selected, p.id] : selected.filter((id) => id !== p.id),
-                  })
-                }
-              />
-              {p.name}
-            </label>
-          ))}
-        </div>
-        <label>
-          Repas inclus
-          <Select
-            value={view.original ? 'original' : 'open'}
-            onValueChange={(nextValue) => navigate('shopping', { original: nextValue === 'original' })}
-          >
-            <Choice value="open">Prévus encore ouverts</Choice>
-            <Choice value="original">Plan original</Choice>
-          </Select>
-        </label>
-        <button onClick={() => window.print()}>
-          <Printer />
-          Imprimer
-        </button>
-      </section>
-      <section className="w-stack w-list" id="shopping-items" tabIndex={-1} data-testid="shopping-list">
-        {!aisles.length && (
-          <>
-            <h2>Aucun achat pour cette sélection</h2>
-            <button onClick={() => navigate('add')}>Planifier un repas</button>
-          </>
-        )}
-        {aisles.map((aisle) => (
-          <section className="w-stack" key={aisle}>
-            <h2>{aisle}</h2>
-            {data.shopping
-              .filter((i) => i.aisle === aisle)
-              .map((item) => {
-                const value = stock[item.key] ?? item.stock
-                const save = (checked: boolean, quantity: string) =>
-                  run({ type: 'shopping', key: item.key, checked, stock: decimal(quantity) }, () =>
-                    setStock((prev) => {
-                      const next = { ...prev }
-                      delete next[item.key]
-                      return next
-                    }),
-                  )
-                return (
-                  <article className="w-entry" key={item.key}>
-                    <div className="w-between">
-                      <label className="w-check">
-                        <input
-                          type="checkbox"
-                          checked={item.checked}
-                          onChange={(e) => save(e.target.checked, item.stock)}
-                        />
-                        {item.name} · {item.state}
-                      </label>
-                      <strong>
-                        {fmt(item.quantity)} {item.unit}
-                      </strong>
-                    </div>
-                    <details>
-                      <summary>
-                        Stock : {fmt(item.stock)} {item.unit} · Détail
-                      </summary>
-                      {item.contributions.map((c, i) => (
-                        <p key={i}>
-                          {pretty(c.date)} · {c.name} · {fmt(c.quantity)} {item.unit}
-                        </p>
-                      ))}
-                      <form className="w-row" onSubmit={submit(() => save(item.checked, value))}>
-                        <label>
-                          En stock ({item.unit})
-                          <input
-                            {...numeric}
-                            required
-                            value={value}
-                            onChange={(e) => setStock({ ...stock, [item.key]: e.target.value })}
-                          />
-                        </label>
-                        <button>Enregistrer le stock</button>
-                      </form>
-                    </details>
-                  </article>
-                )
-              })}
-          </section>
-        ))}
-      </section>
     </div>
   )
 }

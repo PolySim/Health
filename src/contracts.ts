@@ -4,6 +4,27 @@ export type Values = Partial<Record<Nutrient, string>>
 export type Bounds = Partial<Record<Nutrient, { low?: string; high?: string }>>
 export const healthNoticeVersion = 'v1'
 export type HealthJournalStatus = 'unavailable' | 'disabled' | 'enabled' | 'outdated'
+export const siiNoticeVersion = 'v1'
+export const siiTimezoneUnavailable =
+  'Nouvelle saisie SII impossible : le fuseau du profil ne peut pas être résolu de façon fiable. Un fuseau IANA comme Europe/Paris est nécessaire.'
+export const siiNumberFields = ['pain', 'bloating', 'bristol'] as const
+export const siiBooleanFields = ['urgency', 'incomplete'] as const
+export const siiTextFields = ['context', 'note'] as const
+export type SiiSymptoms = Partial<
+  Record<(typeof siiNumberFields)[number], number> &
+    Record<(typeof siiBooleanFields)[number], boolean> &
+    Record<(typeof siiTextFields)[number], string>
+>
+export type SiiEntry = SiiSymptoms & { profileId: string; date: string; time: string }
+export type SiiObservation = SiiSymptoms & {
+  id: string
+  profileId: string
+  date: string
+  observedAt: string
+  createdAt: string
+  timezone: string
+  localTime: string
+}
 export type TargetModel = {
   proteinPerKg?: string
   carbsPerKg?: string
@@ -52,6 +73,9 @@ export type Profile = {
   targets: Bounds
   restrictions: string[]
   healthJournal: HealthJournalStatus
+  siiJournal: HealthJournalStatus
+  siiConsentId: string | null
+  siiConsentRevision: string | null
   targetProvenance?: TargetProvenance
 }
 export type CiqualProvenance = {
@@ -305,6 +329,8 @@ export type Workspace = {
   meals: Meal[]
   training: (Training & { version: number })[]
   journal: Journal[]
+  siiObservations: SiiObservation[]
+  siiTimezone?: string | null
   summary: Summary | null
   insights: Summary[]
   analysis: ProfileInsights | null
@@ -327,6 +353,8 @@ export type View = {
   from?: string
   to?: string
   original?: boolean
+  healthJournal?: true
+  siiJournal?: true
   profileIds?: string[]
   calendarMode?: CalendarMode
   calendarKind?: CalendarKind | 'all'
@@ -434,6 +462,15 @@ export type Command =
   | { type: 'enableHealthJournal'; profileId: string; noticeVersion: typeof healthNoticeVersion }
   | { type: 'withdrawHealthJournal'; profileId: string }
   | { type: 'journal'; entry: JournalEntry }
+  | {
+      type: 'enableSiiJournal'
+      profileId: string
+      noticeVersion: typeof siiNoticeVersion
+      accepted: true
+      expectedConsentRevision: string
+    }
+  | { type: 'withdrawSiiJournal'; profileId: string; consentId: string }
+  | { type: 'recordSiiObservation'; consentId: string; entry: SiiEntry }
   | { type: 'shopping'; key: string; checked: boolean; stock: string }
   | { type: 'deleteProfile'; profileId: string; confirmation: string; password: string }
 export type Feedback = {

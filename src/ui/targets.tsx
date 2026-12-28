@@ -179,7 +179,9 @@ export function AssistedTargets({
                         onValueChange={(nextValue) => setJournal(nextValue === 'journal')}
                       >
                         <Choice value="input">Saisir une mesure pour ce calcul</Choice>
-                        <Choice value="journal">Utiliser le dernier poids du journal au jour choisi</Choice>
+                        <Choice value="journal">
+                          Utiliser le dernier poids de l’ancien journal au jour choisi
+                        </Choice>
                       </Select>
                     </label>
                   )}

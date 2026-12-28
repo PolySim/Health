@@ -1,14 +1,14 @@
 # Rapport de recette
 
-**Campagne locale :** 91 tests Vitest réussis (calculs et intégration PostgreSQL 17) et 30 tests Playwright réussis (15 scénarios sur chacun des deux formats Chromium), sans échec, sur le build Node.js 24. Les 16 migrations ont été appliquées sur une base vide. Lint, types, format et build réussis. CI distante non exécutée.
+**Campagne locale (migration 017) :** 100 tests Vitest réussis (calculs et intégration PostgreSQL 17) et 38 tests Playwright réussis (19 scénarios sur chacun des deux formats Chromium). Les migrations ont été appliquées sur des bases jetables ; un jeu historique a également été relu après application de 017. Lint, types et build réussis. CI distante non exécutée.
 
-Les contrôles utilisent uniquement des comptes et des données fictives. Reproduction : `pnpm test:postgres --e2e` ; cas mobile **360 px** et desktop. Pour capturer le dîner et le dossier : `CADENCE_VISUAL_EVIDENCE=true pnpm e2e -g 'T03|T16'` avec le worker actif et `CADENCE_EXPORT_E2E=true` pour T16.
+Les contrôles utilisent uniquement des comptes et des données fictives. Reproduction : `pnpm test:postgres --e2e` ; cas mobile **360 px** et desktop. Pour capturer le dîner, le dossier et le Journal SII : `CADENCE_VISUAL_EVIDENCE=true pnpm test:postgres --e2e --grep 'T03|T16|Journal SII'`.
 
 | ID  | Preuve et portée                                                                                                                                                                                                                                       |
 | --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | T01 | Isolation RLS et serveur dans `workspace.test.ts`; refus HTTP média et export intercomptes dans `media.spec.ts`, `export.spec.ts`. Un seul rôle propriétaire par foyer.                                                                                |
 | T02 | Deux onglets, 250 ml et 500 ml après rechargement, `household.spec.ts`.                                                                                                                                                                                |
-| T03 | Dîner du favori sans double saisie, quatre courses regroupées, réel indépendant et suppression d’une portion, seuil test automatisé <30 s, `household.spec.ts`. Le test ne remplace pas un chronométrage humain.                                       |
+| T03 | Dîner du favori sans double saisie, réel indépendant et suppression d’une portion. Anciens liens Courses redirigés ; regroupement et plan original vérifiés côté serveur, `household.spec.ts`. Seuil automatisé : <30 s, pas un chronométrage humain.  |
 | T04 | Profil interdit/archivé : aucune écriture partielle, `workspace.test.ts`.                                                                                                                                                                              |
 | T05 | Deux connexions concurrentes, même clé, un seul lot, `workspace.test.ts`.                                                                                                                                                                              |
 | T06 | Modification après aperçu et refus à la confirmation, `workspace.test.ts`.                                                                                                                                                                             |
@@ -29,9 +29,15 @@ Les contrôles utilisent uniquement des comptes et des données fictives. Reprod
 | T21 | 4/5 déclenche une tendance, correction à 2/5 la retire, `workspace.test.ts`.                                                                                                                                                                           |
 | T22 | Retour sur l’ancienne route sous une autre session ne rend pas les données de A, `account-history.spec.ts`. Pas de preuve pour tous les comportements BFCache de Safari et Firefox.                                                                    |
 
+## Journal SII (migration 017)
+
+- `sii-journal.test.ts` : consentement explicite, identifiant d’accord obligatoire et bornes de saisie. `workspace.test.ts` : saisie et retrait obsolètes rejetés après attente du verrou sur deux connexions, historique intact et non transmis par défaut, heures répétées ou sautées refusées et RLS vérifiée entre comptes.
+- `export.test.ts` : JSON/CSV avec `0` et `false` distincts de l’absence, exclusion du dossier pour un tiers, GET et PUT déjà en vol neutralisés, objets révoqués purgés par le worker et aucune ligne SII après suppression du compte.
+- `sii-journal.spec.ts` et `account-deletion.spec.ts` : Journal SII, refus des heures ambiguë du 25/10 et inexistante du 29/03 à Paris, retrait et ancien lien révoqué ; compte avec SII actif effacé, deux sessions fermées et ZIP devenu inaccessible. Les scénarios SII et de suppression ont également réussi en campagne ciblée (10 tests Chromium desktop et 360 px).
+
 ## Limites de livraison
 
-- **Lots 0–4 partiels.** Le parcours pivot et ses cas de concurrence fonctionnent. Ne pas confondre cela avec la validation de chaque exigence. Restent notamment : portion anonyme avant accord et consentement santé direct du tiers, révisions de recettes et fusion, catalogue nutritionnel étendu (micronutriments, densités et unités individuelles), scan caméra, modèles de semaine et arbitrage avancé des cibles, journal digestif, graphiques et filtres d’analyse longue, et sauvegarde sans perte de tous les éléments.
+- **Lots 0–4 partiels.** Le parcours pivot et ses cas de concurrence fonctionnent. Ne pas confondre cela avec la validation de chaque exigence. Restent notamment : portion anonyme avant accord et consentement santé direct du tiers, révisions de recettes et fusion, catalogue nutritionnel étendu (micronutriments, densités et unités individuelles), scan caméra, modèles de semaine et arbitrage avancé des cibles, graphiques et filtres d’analyse longue, et sauvegarde sans perte de tous les éléments.
 - **CIQUAL 2025** : importateur validé uniquement sur fixtures. Le XML officiel, sa licence et son contrôle de qualité restent à vérifier avant toute publication.
 - **Production** : tests R2 exécutés avec stockage S3 local, pas avec un bucket R2 réel. Audit juridique et WCAG 2.2 AA, tests Safari/Firefox, exercice de restauration et mesures de charge non réalisés. La CI est définie dans le dépôt, pas une preuve de passage sur un serveur distant.
 - **Lot 5 différé** : génération autonome de menus, accès membre intercomptes, imports connectés, rappels et hors ligne.

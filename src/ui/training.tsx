@@ -337,13 +337,13 @@ function SessionForm({
                 <label className="w-check">
                   <input required type="checkbox" name="noteConsent" />
                   J’accepte de conserver cette note et ses versions, visibles depuis ce compte, jusqu’au
-                  retrait de mon accord au journal de santé.
+                  retrait de mon accord de suivi de santé.
                 </label>
               )}
             </>
           ) : (
             profile.healthJournal !== 'unavailable' && (
-              <p>Activez le journal de santé dans les Réglages pour noter votre ressenti.</p>
+              <p>Autorisez le suivi de santé dans les Réglages pour noter votre ressenti.</p>
             )
           )}
         </>

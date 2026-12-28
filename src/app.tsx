@@ -14,7 +14,6 @@ const pages = [
   'calendar',
   'library',
   'insights',
-  'shopping',
   'settings',
   'training',
   'journal',
@@ -27,9 +26,11 @@ function civilDate(value: string) {
   const date = new Date(value + 'T00:00:00Z')
   return Number.isFinite(date.valueOf()) && date.toISOString().slice(0, 10) === value
 }
-function parse(path: string, search: string): { page: string; view: View } {
+function parse(path: string, search: string): { page: string; view: View; retired: boolean } {
   const [, part = '', person = '', section = ''] = path.split('/')
-  const page = part === 'p' && pages.includes(section) ? section : pages.includes(part) ? part : 'today'
+  const requested = part === 'p' ? section : part
+  const retired = requested === 'shopping' || requested === 'courses'
+  const page = pages.includes(requested) ? requested : 'today'
   const params = new URLSearchParams(search)
   const local = new Intl.DateTimeFormat('sv-SE').format(new Date())
   const date = params.get('date') ?? ''
@@ -46,6 +47,8 @@ function parse(path: string, search: string): { page: string; view: View } {
   const id = (part === 'p' ? person : params.get('profile')) ?? ''
   const view: View = { date: civilDate(date) ? date : local }
   if (uuid.test(id)) view.profileId = id.toLowerCase()
+  if (retired) return { page, view, retired }
+  if (page === 'journal') view.siiJournal = true
   if (page === 'calendar') {
     view.calendarMode = calendarModes.find((mode) => mode === params.get('vue')) ?? 'week'
     const kind = calendarKinds.find((kind) => kind === params.get('type'))
@@ -64,7 +67,7 @@ function parse(path: string, search: string): { page: string; view: View } {
     if (params.get('original') === 'oui') view.original = true
     if (profiles.length) view.profileIds = profiles
   }
-  return { page: page === 'onboarding' ? 'settings' : page, view }
+  return { page: page === 'onboarding' ? 'settings' : page, view, retired }
 }
 function address(page: string, view: View) {
   const p = new URLSearchParams({ date: view.date })
@@ -90,7 +93,10 @@ export function App() {
   const client = useQueryClient()
   const { pathname, searchStr } = useLocation()
   const current = useRouter()
-  const { view, page } = useMemo(() => parse(pathname, searchStr), [pathname, searchStr])
+  const { view, page, retired } = useMemo(() => parse(pathname, searchStr), [pathname, searchStr])
+  useEffect(() => {
+    if (retired) current.history.replace(address(page, view))
+  }, [current, page, retired, view])
   const go = useCallback(
     (page: string, view: View) => {
       const dest = address(page, view)
@@ -105,7 +111,16 @@ export function App() {
     gcTime: 0,
     placeholderData: (previous, query) =>
       previous && query?.queryKey[1] === user?.id
-        ? { ...previous, meals: [], training: [], journal: [], shopping: [], insights: [], summary: null }
+        ? {
+            ...previous,
+            meals: [],
+            training: [],
+            journal: [],
+            siiObservations: [],
+            shopping: [],
+            insights: [],
+            summary: null,
+          }
         : undefined,
     queryFn: async () => {
       const result = await readWorkspace({ data: view })
@@ -181,7 +196,10 @@ export function App() {
     window.location.replace(address('settings', { date: view.date }))
   }
   async function send(command: Command) {
-    const erasure = command.type === 'deleteProfile' || command.type === 'withdrawHealthJournal'
+    const erasure =
+      command.type === 'deleteProfile' ||
+      command.type === 'withdrawHealthJournal' ||
+      command.type === 'withdrawSiiJournal'
     const result = await writeWorkspace({ data: command }).catch((error: unknown) => {
       // Le COMMIT peut avoir réussi sans que la réponse soit arrivée.
       if (erasure) refreshAfterErasure(true)

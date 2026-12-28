@@ -37,15 +37,22 @@ if [[ "${1:-}" == '--e2e' ]]; then
   "$PG_BIN/createdb" -h "$root" -p "$port" cadence_media_test
   export DATABASE_URL="postgres://127.0.0.1:$port/cadence_media_test"
   export NITRO_HOST=127.0.0.1 NITRO_PORT=${CADENCE_E2E_PORT:-3129}
+  [[ "$NITRO_PORT" =~ ^[1-9][0-9]{0,4}$ && "$NITRO_PORT" != 3121 && "$NITRO_PORT" -le 65535 ]] || { printf '%s\n' 'Port HTTP de recette invalide (3121 réservé).' >&2; exit 2; }
   export PLAYWRIGHT_BASE_URL="http://127.0.0.1:$NITRO_PORT" BETTER_AUTH_URL="http://127.0.0.1:$NITRO_PORT"
-  export SMTP_URL=smtp://127.0.0.1:5125
-  export R2_ENDPOINT=http://127.0.0.1:5833 R2_EXPORT_BUCKET=cadence-exports-local R2_MEDIA_BUCKET=cadence-media-local
+  smtp_port=${CADENCE_TEST_SMTP_PORT:-5125}
+  mailpit_port=${CADENCE_TEST_MAILPIT_PORT:-5825}
+  s3_port=${CADENCE_TEST_S3_PORT:-5833}
+  for service_port in "$smtp_port" "$mailpit_port" "$s3_port"; do
+    [[ "$service_port" =~ ^[1-9][0-9]{0,4}$ && "$service_port" != 3121 && "$service_port" -le 65535 ]] || exit 2
+  done
+  export SMTP_URL="smtp://127.0.0.1:$smtp_port" PLAYWRIGHT_MAILPIT_URL="http://127.0.0.1:$mailpit_port"
+  export R2_ENDPOINT="http://127.0.0.1:$s3_port" R2_EXPORT_BUCKET=cadence-exports-local R2_MEDIA_BUCKET=cadence-media-local
   export R2_ACCESS_KEY_ID=cadence-fixture-export R2_SECRET_ACCESS_KEY=cadence-fixture-export-secret
   export R2_MEDIA_ACCESS_KEY_ID=cadence-fixture-media R2_MEDIA_SECRET_ACCESS_KEY=cadence-fixture-media-secret
   export MEDIA_TEST_PG_SOCKET="$root" MEDIA_TEST_S3_ORIGIN="$R2_ENDPOINT"
   export MEDIA_TEST_S3_BUCKET="$R2_MEDIA_BUCKET"
   export MEDIA_TEST_S3_KEY="$R2_MEDIA_ACCESS_KEY_ID" MEDIA_TEST_S3_SECRET="$R2_MEDIA_SECRET_ACCESS_KEY"
-  pnpm local:setup --buckets-only
+  pnpm local:setup --buckets-only "$s3_port"
   pnpm migrate
   pnpm build
   if curl --silent --connect-timeout 1 "$PLAYWRIGHT_BASE_URL/api/health" >/dev/null; then
@@ -61,5 +68,6 @@ if [[ "${1:-}" == '--e2e' ]]; then
   curl --silent --fail "$PLAYWRIGHT_BASE_URL/api/health" >/dev/null
   node --import tsx scripts/export-worker.ts --watch >"$root/worker.log" 2>&1 &
   worker_pid=$!
-  CADENCE_EXPORT_E2E=true pnpm e2e
+  shift # les arguments restants sont transmis à Playwright (--grep, --project, etc.)
+  CADENCE_EXPORT_E2E=true pnpm e2e "$@"
 fi

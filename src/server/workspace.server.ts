@@ -7,6 +7,8 @@ import {
   civilWeekday,
   shiftCivilDate,
   healthNoticeVersion,
+  siiNoticeVersion,
+  siiTimezoneUnavailable,
   inactiveCompositionRefs,
   type CalendarCopy,
   type CalendarMove,
@@ -23,6 +25,7 @@ import {
   type FoodVersion,
   type Journal,
   type JournalEntry,
+  type SiiObservation,
   type LeftoverBatch,
   type Line,
   type Meal,
@@ -75,6 +78,9 @@ const consentPurpose = 'household_nutrition_training'
 const healthPurpose = 'personal_health_journal'
 const healthUnavailable = 'Le journal de santé est réservé à votre propre profil.'
 const healthDisabled = 'Activez le journal de santé dans les paramètres avant de saisir une observation.'
+const siiUnavailable = 'Le journal SII est réservé à votre propre profil.'
+const staleSiiConsent = 'L’accord SII a changé ou a été retiré. Rechargez la page avant de réessayer.'
+const siiDisabled = 'Activez le journal SII dans les Réglages avant de saisir une observation.'
 const scoreVersion = 'v1'
 const dateError = 'Période invalide (366 jours au maximum).'
 const unavailable = 'Élément introuvable ou indisponible.'
@@ -220,6 +226,12 @@ async function settingsAt(db: PoolClient, owner: string, profileId: string, date
   )
 }
 
+// Une acceptation puis son retrait comptent chacun comme une nouvelle révision.
+// Tant que le profil existe, ses accords sont conservés : aucun tri par horloge n’est nécessaire.
+const siiConsentState = `SELECT (count(*) + count(revoked_at))::text AS revision,
+  max(id::text) FILTER (WHERE active) AS id, max(notice_version) FILTER (WHERE active) AS notice_version
+  FROM public.cadence_sii_consents`
+
 async function profilesAt(db: PoolClient, owner: string, date: string) {
   return rows<Profile>(
     db,
@@ -227,14 +239,20 @@ async function profilesAt(db: PoolClient, owner: string, date: string) {
     coalesce(s.targets,'{}'::jsonb) AS targets, coalesce(s.restrictions,'[]'::jsonb) AS restrictions,
     coalesce(s.provenance,'{"mode":"manual"}'::jsonb) AS "targetProvenance",
     CASE WHEN p.origin <> 'self' THEN 'unavailable' WHEN c.id IS NULL THEN 'disabled'
-      WHEN c.notice_version = $3 THEN 'enabled' ELSE 'outdated' END AS "healthJournal"
+      WHEN c.notice_version = $3 THEN 'enabled' ELSE 'outdated' END AS "healthJournal",
+    CASE WHEN p.origin <> 'self' THEN 'unavailable' WHEN si.id IS NULL THEN 'disabled'
+      WHEN si.notice_version = $4 THEN 'enabled' ELSE 'outdated' END AS "siiJournal",
+    si.id AS "siiConsentId", si.revision AS "siiConsentRevision"
     FROM public.cadence_profiles p LEFT JOIN LATERAL (
       SELECT targets,restrictions,provenance FROM public.cadence_profile_settings s
       WHERE s.owner_id=$1 AND s.profile_id=p.id AND s.date <= $2 ORDER BY s.date DESC,s.version DESC LIMIT 1
     ) s ON true LEFT JOIN public.cadence_health_consents c
       ON c.owner_id=p.owner_id AND c.profile_id=p.id AND c.active
+    LEFT JOIN LATERAL (
+      ${siiConsentState} WHERE owner_id=p.owner_id AND profile_id=p.id
+    ) si ON p.origin = 'self'
     WHERE p.owner_id=$1 AND p.withdrawn_at IS NULL ORDER BY p.created_at,p.id`,
-    [owner, date, healthNoticeVersion],
+    [owner, date, healthNoticeVersion, siiNoticeVersion],
   )
 }
 
@@ -716,6 +734,37 @@ async function journalFor(db: PoolClient, owner: string, profileId: string, from
   return records.map(({ entry }) => entry)
 }
 
+async function resolveSiiTimezone(db: PoolClient, profileTimezone: string) {
+  const zone = await first<{ timezone: string | null }>(
+    db,
+    'SELECT public.cadence_sii_timezone($1) AS timezone',
+    [profileTimezone],
+  )
+  if (!zone?.timezone) return null
+  try {
+    new Intl.DateTimeFormat('fr-FR', { timeZone: zone.timezone })
+    return zone.timezone
+  } catch {
+    return null
+  }
+}
+
+async function siiFor(db: PoolClient, owner: string, profileId: string, date: string) {
+  const records = await rows<{ entry: SiiObservation }>(
+    db,
+    `SELECT jsonb_strip_nulls(jsonb_build_object(
+      'id', id, 'profileId', profile_id, 'date', date, 'observedAt', observed_at,
+      'createdAt', created_at, 'timezone', timezone,
+      'localTime', to_char(observed_at AT TIME ZONE timezone, 'HH24:MI'),
+      'pain', pain, 'bloating', bloating, 'bristol', bristol, 'urgency', urgency,
+      'incomplete', incomplete, 'context', context, 'note', note)) AS entry
+    FROM public.cadence_sii_observations WHERE owner_id=$1 AND profile_id=$2 AND date=$3
+    ORDER BY observed_at,created_at,id`,
+    [owner, profileId, date],
+  )
+  return records.map(({ entry }) => entry)
+}
+
 async function waterFor(db: PoolClient, owner: string, profileId: string, from: string, to: string) {
   return rows<Water>(
     db,
@@ -795,9 +844,16 @@ export async function getWorkspace(userId: string, view: View): Promise<Workspac
       calendarMode && calendarKind === 'meal' ? [] : await trainingFor(db, userId, ids, from, to)
     const calendarSeries = calendarMode ? await movableSeries(db, userId, meals) : undefined
     const journal =
-      !calendarMode && selected?.healthJournal === 'enabled' && ids.includes(selected.id)
+      parsed.data.healthJournal &&
+      !calendarMode &&
+      selected?.healthJournal === 'enabled' &&
+      ids.includes(selected.id)
         ? await journalFor(db, userId, selected.id, from, to)
         : []
+    const siiProfile =
+      parsed.data.siiJournal && !calendarMode && selected?.siiJournal === 'enabled' ? selected : undefined
+    const siiObservations = siiProfile ? await siiFor(db, userId, siiProfile.id, date) : []
+    const siiTimezone = siiProfile ? await resolveSiiTimezone(db, siiProfile.timezone) : null
     const states = calendarMode
       ? []
       : await rows<ShoppingState>(
@@ -862,6 +918,8 @@ export async function getWorkspace(userId: string, view: View): Promise<Workspac
       meals,
       training,
       journal,
+      siiObservations,
+      ...(siiProfile && { siiTimezone }),
       summary,
       insights,
       analysis,
@@ -1911,6 +1969,115 @@ async function saveJournal(db: PoolClient, owner: string, entry: JournalEntry) {
   return ok('Observation enregistrée.')
 }
 
+async function activeSiiConsent(db: PoolClient, owner: string, profileId: string) {
+  return first<{ id: string; notice_version: string }>(
+    db,
+    `SELECT id,notice_version FROM public.cadence_sii_consents WHERE owner_id=$1 AND profile_id=$2 AND active`,
+    [owner, profileId],
+  )
+}
+
+async function changeSiiConsent(
+  db: PoolClient,
+  owner: string,
+  command: Extract<Command, { type: 'enableSiiJournal' | 'withdrawSiiJournal' }>,
+) {
+  const { profileId } = command
+  const enable = command.type === 'enableSiiJournal'
+  if ((await person(db, owner, profileId, enable)).origin !== 'self') fail(siiUnavailable)
+  if (enable) {
+    // runCommand détient déjà le verrou du foyer ; une activation retardée ne peut pas annuler un retrait.
+    const state = await first<{ revision: string; id: string | null; notice_version: string | null }>(
+      db,
+      `${siiConsentState} WHERE owner_id=$1 AND profile_id=$2`,
+      [owner, profileId],
+    )
+    if (state?.revision !== command.expectedConsentRevision) return fail(staleSiiConsent)
+    if (state.id && state.notice_version !== command.noticeVersion)
+      return fail('Retirez l’accord SII précédent avant d’accepter la nouvelle notice.')
+    if (!state.id)
+      await db.query(
+        'INSERT INTO public.cadence_sii_consents (owner_id,profile_id,id,notice_version) VALUES ($1,$2,$3,$4)',
+        [owner, profileId, randomUUID(), command.noticeVersion],
+      )
+    return ok('Journal SII activé.')
+  }
+  const consent = await activeSiiConsent(db, owner, profileId)
+  if (consent?.id !== command.consentId) return fail(staleSiiConsent)
+  // Le trigger de la migration 017 supprime les observations et révoque les exports au même COMMIT.
+  await db.query(
+    `UPDATE public.cadence_sii_consents SET revoked_at=greatest(clock_timestamp(),accepted_at)
+    WHERE owner_id=$1 AND profile_id=$2 AND id=$3 AND active`,
+    [owner, profileId, consent.id],
+  )
+  return ok('Journal SII désactivé. Les observations SII ont été supprimées.')
+}
+
+async function saveSiiObservation(
+  db: PoolClient,
+  owner: string,
+  { consentId, entry }: Extract<Command, { type: 'recordSiiObservation' }>,
+) {
+  const { profileId, date, time, pain, bloating, bristol, urgency, incomplete, context, note } = entry
+  const profile = await person(db, owner, profileId)
+  if (profile.origin !== 'self') fail(siiUnavailable)
+  const consent = await activeSiiConsent(db, owner, profileId)
+  if (consent?.id !== consentId) return fail(staleSiiConsent)
+  if (consent.notice_version !== siiNoticeVersion) return fail(siiDisabled)
+  const timezone = await resolveSiiTimezone(db, profile.timezone)
+  if (!timezone) return fail(siiTimezoneUnavailable)
+  // Même tzdata pour résoudre et enregistrer. L’aller-retour détecte un saut vers l’avant.
+  // Lors d’un repli, essayer les décalages de part et d’autre de la transition IANA
+  // (échantillons à ±24 h réelles), sans supposer que le changement dure une heure.
+  const result = await first<{ problem: 'missing' | 'ambiguous' | 'range' | null }>(
+    db,
+    `WITH civil AS (SELECT ($5::date + $6::time) AS local_time),
+    resolved AS (SELECT local_time, local_time AT TIME ZONE $7 AS instant FROM civil),
+    checked AS (
+      SELECT instant, CASE
+        WHEN instant AT TIME ZONE $7 <> local_time THEN 'missing'
+        WHEN EXISTS (
+          SELECT 1 FROM (VALUES (instant - interval '24 hours'), (instant + interval '24 hours')) AS samples(sample)
+          CROSS JOIN LATERAL (
+            SELECT (local_time - ((sample AT TIME ZONE $7) - (sample AT TIME ZONE 'UTC')))
+              AT TIME ZONE 'UTC' AS alternative
+          ) candidate
+          WHERE alternative <> instant AND alternative AT TIME ZONE $7 = local_time
+        ) THEN 'ambiguous'
+        WHEN instant < TIMESTAMPTZ '0001-01-01 00:00:00Z' OR instant >= TIMESTAMPTZ '10000-01-01 00:00:00Z' THEN 'range'
+      END AS problem FROM resolved
+    ), saved AS (
+      INSERT INTO public.cadence_sii_observations
+        (owner_id,profile_id,id,consent_id,date,observed_at,timezone,pain,bloating,bristol,urgency,incomplete,context,note)
+      SELECT $1,$2,$3,$4,$5,instant,$7,$8,$9,$10,$11,$12,$13,$14 FROM checked WHERE problem IS NULL
+    ) SELECT problem FROM checked`,
+    [
+      owner,
+      profileId,
+      randomUUID(),
+      consentId,
+      date,
+      time,
+      timezone,
+      pain,
+      bloating,
+      bristol,
+      urgency,
+      incomplete,
+      context,
+      note,
+    ],
+  )
+  if (result?.problem === 'missing')
+    return fail('Cette heure n’existe pas ce jour-là dans le fuseau du profil. Choisissez une autre heure.')
+  if (result?.problem === 'ambiguous')
+    return fail(
+      'Cette heure existe deux fois ce jour-là dans le fuseau du profil. Choisissez une autre heure.',
+    )
+  if (!result || result.problem === 'range') return fail('Cette heure est hors période prise en charge.')
+  return ok('Observation SII enregistrée.')
+}
+
 async function versionTargets(
   db: PoolClient,
   owner: string,
@@ -2137,6 +2304,11 @@ export async function runCommand(userId: string, command: Command): Promise<Feed
         return changeHealthConsent(db, userId, cmd)
       case 'journal':
         return saveJournal(db, userId, cmd.entry)
+      case 'enableSiiJournal':
+      case 'withdrawSiiJournal':
+        return changeSiiConsent(db, userId, cmd)
+      case 'recordSiiObservation':
+        return saveSiiObservation(db, userId, cmd)
       case 'shopping':
         if (
           !(await first(db, 'SELECT 1 FROM public.cadence_foods WHERE owner_id=$1 AND id=$2', [
@@ -2197,6 +2369,8 @@ const exportTables = {
   profiles: ['profiles', 'r.id'],
   healthConsents: ['health_consents', 'r.profile_id,r.accepted_at,r.id'],
   journal: ['journal', 'r.profile_id,r.date,r.created_at,r.id'],
+  siiConsents: ['sii_consents', 'r.profile_id,r.accepted_at,r.id'],
+  siiObservations: ['sii_observations', 'r.profile_id,r.date,r.observed_at,r.created_at,r.id'],
   profileSettings: ['profile_settings', 'r.profile_id,r.date,r.version'],
   foods: ['foods', 'r.id'],
   recipes: ['recipes', 'r.id'],
@@ -2224,6 +2398,8 @@ const exportFilters: Partial<Record<keyof typeof exportTables, string>> = {
   profiles: 'r.withdrawn_at IS NULL',
   healthConsents: hasExportProfile,
   journal: hasExportProfile,
+  siiConsents: hasExportProfile,
+  siiObservations: hasExportProfile,
   profileSettings: hasExportProfile,
   favoritePresets: hasExportProfile,
   meals: hasExportProfile,
@@ -2289,9 +2465,11 @@ export async function exportAccountData(userId: string) {
                       ? " || jsonb_build_object('leftover_parts',trim_scale(r.leftover_parts)::text,'leftover_consumed_parts',trim_scale(r.leftover_consumed_parts)::text)"
                       : key === 'journal'
                         ? " - 'consent_active' || jsonb_build_object('weight',trim_scale(r.weight)::text)"
-                        : key === 'healthConsents'
+                        : key === 'healthConsents' || key === 'siiConsents'
                           ? " - 'active'"
-                          : ''
+                          : key === 'siiObservations'
+                            ? " - 'consent_active'"
+                            : ''
       // Les seuls identifiants SQL interpolés proviennent de la liste constante ci-dessus.
       entities[key] = (
         await rows<{ record: Record<string, unknown> }>(
@@ -2313,7 +2491,7 @@ export async function exportAccountData(userId: string) {
     }
     // Pas de secrets (y compris les empreintes des liens ou clés d'idempotence).
     return {
-      schemaVersion: 2,
+      schemaVersion: 3,
       scoreVersion,
       exportedAt: snapshot?.timestamp,
       household: account ?? null,

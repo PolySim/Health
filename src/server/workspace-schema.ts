@@ -9,6 +9,7 @@ import {
   ciqualQueryMax,
   foldFoodSearch,
   healthNoticeVersion,
+  siiNoticeVersion,
   trainingGap,
   trainingIntensities,
   type CiqualSearch,
@@ -302,6 +303,24 @@ const journal = z
     'Renseignez au moins une observation.',
   )
 const profileDate = { profileId: workspaceIdSchema, date: workspaceDateSchema }
+const siiText = longText.pipe(z.string().trim().min(1)).optional()
+const siiObservation = z
+  .strictObject({
+    ...profileDate,
+    time,
+    pain: int(0, 10).optional(),
+    bloating: int(0, 10).optional(),
+    bristol: int(1, 7).optional(),
+    urgency: z.boolean().optional(),
+    incomplete: z.boolean().optional(),
+    context: siiText,
+    note: siiText,
+  })
+  .refine(
+    ({ pain, bloating, bristol, urgency, incomplete, context, note }) =>
+      [pain, bloating, bristol, urgency, incomplete, context, note].some((value) => value !== undefined),
+    'Renseignez au moins une observation.',
+  )
 
 // Les entrées sont des valeurs JSON : supprimer les propriétés optionnelles explicitement
 // undefined assure aussi la compatibilité avec exactOptionalPropertyTypes.
@@ -410,6 +429,23 @@ export const commandSchema = z
     z.strictObject({ type: z.literal('withdrawHealthJournal'), profileId: workspaceIdSchema }),
     z.strictObject({ type: z.literal('journal'), entry: journal }),
     z.strictObject({
+      type: z.literal('enableSiiJournal'),
+      profileId: workspaceIdSchema,
+      noticeVersion: z.literal(siiNoticeVersion),
+      accepted: z.literal(true),
+      expectedConsentRevision: z.string().regex(/^(0|[1-9][0-9]{0,18})$/),
+    }),
+    z.strictObject({
+      type: z.literal('withdrawSiiJournal'),
+      profileId: workspaceIdSchema,
+      consentId: workspaceIdSchema,
+    }),
+    z.strictObject({
+      type: z.literal('recordSiiObservation'),
+      consentId: workspaceIdSchema,
+      entry: siiObservation,
+    }),
+    z.strictObject({
       type: z.literal('shopping'),
       key: workspaceIdSchema,
       checked: z.boolean(),
@@ -435,6 +471,8 @@ export const viewSchema = z
     from: workspaceDateSchema.optional(),
     to: workspaceDateSchema.optional(),
     original: z.boolean().optional(),
+    healthJournal: z.literal(true).optional(),
+    siiJournal: z.literal(true).optional(),
     profileIds: z.array(workspaceIdSchema).max(64).optional(),
     calendarMode: z.enum(calendarModes).optional(),
     calendarKind: z.enum([...calendarKinds, 'all']).optional(),

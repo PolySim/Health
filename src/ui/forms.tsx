@@ -12,7 +12,6 @@ import {
   type Food,
   type FoodFields,
   type FoodVersion,
-  type JournalEntry,
   type Profile,
   type Workspace,
   type Line,
@@ -23,9 +22,8 @@ import { composition, decimal, labels, list, numeric, pretty, submit, unit, type
 import { LibraryPhoto } from './library-media'
 import { clean, Lines } from './meals'
 import { AssistedTargets } from './targets'
-import { TrainingActivities } from './training'
+import { SiiJournalSettings } from './sii-journal'
 
-type Context = { data: Workspace; run: Run; date: string; profile: Profile }
 export function Profiles({
   data,
   run,
@@ -40,6 +38,10 @@ export function Profiles({
   const [url, setUrl] = useState('')
   const mine = !data.profiles.length
   const self = data.profiles.find((p) => p.healthJournal !== 'unavailable')
+  const siiProfile =
+    profile?.siiJournal && profile.siiJournal !== 'unavailable'
+      ? profile
+      : data.profiles.find((p) => p.archived && (p.siiJournal === 'enabled' || p.siiJournal === 'outdated'))
   return (
     <div className={mine ? 'w-first' : 'w-split'}>
       <section className="w-stack">
@@ -55,6 +57,13 @@ export function Profiles({
             </button>
           </div>
         ))}
+        {siiProfile && (
+          <SiiJournalSettings
+            key={`${siiProfile.id}:${siiProfile.siiJournal}`}
+            profile={siiProfile}
+            run={run}
+          />
+        )}
         {!mine && <h3>Inviter un autre adulte</h3>}
         <p>
           Toute personne connectée à ce compte peut consulter et modifier les profils du foyer. Ne partagez
@@ -118,7 +127,7 @@ export function Profiles({
             <p>
               Dernière version applicable : proposition assistée confirmée (
               {profile.targetProvenance.weightSource === 'journal'
-                ? 'poids issu du journal'
+                ? 'poids issu de l’ancien journal'
                 : 'mesure saisie pour le calcul'}
               ).
             </p>
@@ -223,7 +232,7 @@ function HealthJournalSettings({ profile, run }: { profile: Profile; run: Run })
   const { id: profileId, healthJournal } = profile
   return (
     <section className="w-entry w-stack">
-      <h3>Journal de santé · {profile.name}</h3>
+      <h3>Poids et notes de séance · {profile.name}</h3>
       {healthJournal === 'disabled' ? (
         <form
           className="w-stack"
@@ -234,16 +243,16 @@ function HealthJournalSettings({ profile, run }: { profile: Profile; run: Run })
           })}
         >
           <p>
-            Notice {healthNoticeVersion} — Ce journal facultatif sert à suivre votre poids, votre sommeil,
-            votre fatigue et votre stress au fil du temps. Toutes les saisies, y compris les notes, sont
-            facultatives. Les personnes connectées à ce compte peuvent les consulter. N’y inscrivez pas de
-            données de tiers. Vous pouvez retirer votre accord ici et supprimer les observations enregistrées.
+            Notice {healthNoticeVersion} — Cet accord facultatif, distinct du journal SII, couvre les notes de
+            ressenti en séance et l’ancien journal (poids, sommeil, fatigue, stress et notes). Les personnes
+            connectées à ce compte peuvent consulter ces données. N’y inscrivez pas de données de tiers. Vous
+            pouvez retirer votre accord ici et supprimer les observations enregistrées.
           </p>
           <label className="w-check">
             <input name="healthAgreement" type="checkbox" required />
-            J’accepte d’activer le journal de santé pour mon propre profil.
+            J’accepte le suivi de santé distinct du journal SII pour mon propre profil.
           </label>
-          <button className="primary">Activer mon journal</button>
+          <button className="primary">Autoriser le suivi de santé</button>
         </form>
       ) : (
         <>
@@ -406,7 +415,7 @@ function CiqualCatalog({ foods, run }: { foods: FoodVersion[]; run: Run }) {
   )
 }
 
-function FoodForm({
+export function FoodForm({
   run,
   version,
   nameRef,
@@ -542,6 +551,8 @@ function FoodCard({ food, run }: { food: FoodVersion; run: Run }) {
 export function Library({ data, run }: { data: Workspace; run: Run }) {
   const [search, setSearch] = useState('')
   const [lines, setLines] = useState<Line[]>([])
+  const [category, setCategory] = useState('Tout')
+  const searchField = useRef<HTMLInputElement>(null)
   const foodForm = useRef<HTMLDetailsElement>(null)
   const barcodeField = useRef<HTMLInputElement>(null)
   const foodName = useRef<HTMLInputElement>(null)
@@ -557,24 +568,67 @@ export function Library({ data, run }: { data: Workspace; run: Run }) {
   const inactive = inactiveCompositionRefs(data.foods, data.recipes)
   const recipes = data.recipes.filter((r) => matches(r.name))
   const favorites = data.favorites.filter((f) => matches(f.name))
+  const counts = {
+    Aliments: foods.length + archived.length,
+    Recettes: recipes.length,
+    Favoris: favorites.length,
+  }
+  const total = counts.Aliments + counts.Recettes + counts.Favoris
+  const categories: Record<string, number> = { Tout: total, ...counts }
+  const show = (name: string) => category === 'Tout' || category === name
+  const empty = !data.foods.length && !data.recipes.length && !data.favorites.length
   return (
-    <div className="w-split">
+    <div className="w-split w-library">
       <section className="w-stack">
         <label>
           Rechercher dans vos aliments, recettes et favoris
           <input
             type="search"
+            ref={searchField}
             placeholder="Nom, rayon ou code-barres"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
         </label>
-        <div className="w-shortcuts">
-          <a href="#creer">Ajouter un aliment ou une recette</a>
-        </div>
-        <CiqualCatalog foods={data.foods} run={run} />
-        {!foods.length && !archived.length && !recipes.length && !favorites.length && (
-          <p>Aucun résultat dans votre bibliothèque.</p>
+        {!empty && (
+          <div className="w-categories" role="group" aria-label="Filtrer la bibliothèque">
+            {Object.entries(categories).map(([name, count]) => (
+              <button
+                type="button"
+                key={name}
+                aria-pressed={category === name}
+                onClick={() => setCategory(name)}
+              >
+                {name} <span>{count}</span>
+              </button>
+            ))}
+          </div>
+        )}
+        {!empty && (
+          <div className="w-shortcuts">
+            <a href="#creer">Ajouter un aliment ou une recette</a>
+          </div>
+        )}
+        {empty ? (
+          <p>Votre bibliothèque est vide.</p>
+        ) : (
+          !categories[category] && (
+            <div className="w-between">
+              <p role="status">
+                Aucun résultat {category === 'Tout' ? 'dans votre bibliothèque' : 'dans cette catégorie'}.
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  setSearch('')
+                  setCategory('Tout')
+                  searchField.current?.focus()
+                }}
+              >
+                Effacer les filtres
+              </button>
+            </div>
+          )
         )}
         {barcode && !knownBarcode && (
           <button
@@ -589,35 +643,37 @@ export function Library({ data, run }: { data: Workspace; run: Run }) {
             Créer un aliment avec ce code-barres
           </button>
         )}
-        {!!favorites.length && <h2>Favoris</h2>}
-        {favorites.map((f) => (
-          <div key={f.id}>
-            <strong>{f.name}</strong>
-            <p>{composition(data, f.lines)}</p>
-          </div>
-        ))}
-        {!!recipes.length && <h2>Recettes</h2>}
-        {recipes.map((r) => (
-          <details key={r.id}>
-            <summary>
-              {r.name} · {r.servings} part(s)
-            </summary>
-            <p>{composition(data, r.lines)}</p>
-            {inactive.has(`recipe:${r.id}`) && (
-              <p>
-                Ingrédients retirés : créez une recette avec les fiches actives pour l’ajouter à un nouveau
-                repas.
-              </p>
-            )}
-            <p>{r.instructions}</p>
-            <LibraryPhoto kind="recipe" id={r.id} name={r.name} />
-          </details>
-        ))}
-        {!!foods.length && <h2>Aliments</h2>}
-        {foods.map((food) => (
-          <FoodCard key={food.id} food={food} run={run} />
-        ))}
-        {!!archived.length && (
+      </section>
+      <section className="w-stack w-results">
+        {show('Favoris') && !!favorites.length && <h2>Favoris</h2>}
+        {show('Favoris') &&
+          favorites.map((f) => (
+            <div key={f.id}>
+              <strong>{f.name}</strong>
+              <p>{composition(data, f.lines)}</p>
+            </div>
+          ))}
+        {show('Recettes') && !!recipes.length && <h2>Recettes</h2>}
+        {show('Recettes') &&
+          recipes.map((r) => (
+            <details key={r.id}>
+              <summary>
+                {r.name} · {r.servings} part(s)
+              </summary>
+              <p>{composition(data, r.lines)}</p>
+              {inactive.has(`recipe:${r.id}`) && (
+                <p>
+                  Ingrédients retirés : créez une recette avec les fiches actives pour l’ajouter à un nouveau
+                  repas.
+                </p>
+              )}
+              <p>{r.instructions}</p>
+              <LibraryPhoto kind="recipe" id={r.id} name={r.name} />
+            </details>
+          ))}
+        {show('Aliments') && !!foods.length && <h2>Aliments</h2>}
+        {show('Aliments') && foods.map((food) => <FoodCard key={food.id} food={food} run={run} />)}
+        {show('Aliments') && !!archived.length && (
           <details className="w-entry">
             <summary>Aliments archivés</summary>
             {archived.map((food) => (
@@ -630,6 +686,7 @@ export function Library({ data, run }: { data: Workspace; run: Run }) {
         <h2 id="creer" tabIndex={-1}>
           Enrichir la bibliothèque
         </h2>
+        <CiqualCatalog foods={data.foods} run={run} />
         <details ref={foodForm}>
           <summary>Nouvel aliment</summary>
           <FoodForm run={run} nameRef={foodName} barcodeRef={barcodeField} />
@@ -681,83 +738,6 @@ export function Library({ data, run }: { data: Workspace; run: Run }) {
             </button>
           </form>
         </details>
-      </section>
-    </div>
-  )
-}
-export function Activities({ journal, ...context }: Context & { journal: boolean }) {
-  return journal ? <JournalActivities {...context} /> : <TrainingActivities {...context} />
-}
-
-function JournalActivities({ data, profile, date, run }: Context) {
-  const profileId = profile.id
-  if (profile.healthJournal !== 'enabled') {
-    return (
-      <p>
-        {profile.healthJournal === 'unavailable'
-          ? 'Le journal de santé est réservé à votre propre profil.'
-          : 'Vous pouvez activer le journal de santé dans les Réglages.'}
-      </p>
-    )
-  }
-  const records = data.journal.filter((entry) => entry.date === date && entry.profileId === profileId)
-  const optional = ['sleep', 'fatigue', 'stress'] as const
-  return (
-    <div className="w-split">
-      <section className="w-stack">
-        <h2>
-          {profile.name} · {pretty(date)}
-        </h2>
-        {records.length ? (
-          records.map((r) => (
-            <div key={r.id} className="w-entry">
-              <p>
-                Poids {r.weight ?? '—'} kg · Sommeil {r.sleep ?? '—'} min · Fatigue {r.fatigue ?? '—'} ·
-                Stress {r.stress ?? '—'}
-              </p>
-              <p>{r.note}</p>
-            </div>
-          ))
-        ) : (
-          <p>Aucune observation ce jour.</p>
-        )}
-      </section>
-      <section className="w-panel w-stack">
-        <form
-          className="w-stack"
-          onSubmit={submit((get, form) => {
-            const entry: JournalEntry = { date, profileId }
-            for (const field of optional) if (get(field)) entry[field] = Number(get(field))
-            if (get('weight')) entry.weight = decimal(get('weight'))
-            if (get('note')) entry.note = get('note')
-            run({ type: 'journal', entry }, () => form.reset())
-          })}
-        >
-          <h2>Nouvelle observation</h2>
-          <div className="w-fields">
-            <label>
-              Poids (kg)
-              <input {...numeric} name="weight" />
-            </label>
-            <label>
-              Sommeil (min)
-              <input type="number" min="0" max="1440" name="sleep" />
-            </label>
-            <label>
-              Fatigue sur 10
-              <input type="number" min="0" max="10" name="fatigue" />
-            </label>
-            <label>
-              Stress sur 10
-              <input type="number" min="0" max="10" name="stress" />
-            </label>
-          </div>
-          <label>
-            Note
-            <textarea name="note" maxLength={4000} />
-          </label>
-          <button className="primary">Enregistrer dans le journal</button>
-        </form>
       </section>
     </div>
   )

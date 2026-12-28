@@ -124,8 +124,10 @@ export function AuthPanel({ resetToken }: { resetToken?: string }) {
               Code d’invitation
               <input
                 name="invitationCode"
-                type="password"
+                type="text"
                 autoComplete="off"
+                autoCapitalize="none"
+                spellCheck={false}
                 required
                 minLength={43}
                 maxLength={43}

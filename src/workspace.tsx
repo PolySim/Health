@@ -12,16 +12,17 @@ import {
   LogOut,
   NotebookPen,
   Settings,
-  ShoppingBasket,
   Sun,
   X,
 } from 'lucide-react'
 import { Brand } from './brand'
 import { stepCalendar, type Meal, type View } from './contracts'
 import type { Props, Run } from './ui/common'
-import { Activities, Library, Profiles } from './ui/forms'
+import { FoodForm, Library, Profiles } from './ui/forms'
 import { Planner } from './ui/meals'
-import { Calendar, Day, Insights, Shopping } from './ui/overview'
+import { Calendar, Day, Insights } from './ui/overview'
+import { SiiJournal } from './ui/sii-journal'
+import { TrainingActivities } from './ui/training'
 
 const links = [
   ['today', 'Aujourd’hui', Sun],
@@ -29,9 +30,8 @@ const links = [
   ['add', 'Ajouter', CirclePlus],
   ['library', 'Bibliothèque', BookOpen],
   ['insights', 'Bilan', ChartNoAxesCombined],
-  ['shopping', 'Courses', ShoppingBasket],
   ['training', 'Séances', Dumbbell],
-  ['journal', 'Journal', NotebookPen],
+  ['journal', 'Journal SII', NotebookPen],
   ['settings', 'Réglages', Settings],
 ] as const
 
@@ -70,7 +70,7 @@ function Workspace({ data, view, page, go, send, account, signOut, settingsExtra
     if (next === 'calendar') target.calendarMode ??= 'week'
     go(next, target)
   }
-  const run: Run = async (command, success) => {
+  const run: Run = async (command, success, failure) => {
     if (lock.current) return
     lock.current = true
     setBusy(true)
@@ -90,11 +90,10 @@ function Workspace({ data, view, page, go, send, account, signOut, settingsExtra
         })
       success?.(result)
     } catch (error) {
-      setNotice({
-        message:
-          error instanceof Error ? error.message : 'Action impossible. Vérifiez la connexion et réessayez.',
-        error: true,
-      })
+      const message =
+        error instanceof Error ? error.message : 'Action impossible. Vérifiez la connexion et réessayez.'
+      if (failure) failure(message)
+      else setNotice({ message, error: true })
     } finally {
       lock.current = false
       setBusy(false)
@@ -168,7 +167,7 @@ function Workspace({ data, view, page, go, send, account, signOut, settingsExtra
                 )
               )}
             </div>
-            <header className="w-between w-context">
+            <header className={`w-between w-context${screen === 'journal' ? ' w-sii-context' : ''}`}>
               {!!people.length && (
                 <label className="w-person">
                   <span aria-hidden="true" style={{ backgroundColor: profile?.color }} />
@@ -190,7 +189,7 @@ function Workspace({ data, view, page, go, send, account, signOut, settingsExtra
                   </Select>
                 </label>
               )}
-              {profile && !['shopping', 'library', 'add'].includes(screen) && (
+              {profile && !['library', 'add'].includes(screen) && (
                 <div className="w-dates">
                   <button
                     aria-label={`${calendarLabel} ${mode === 'week' ? 'précédente' : 'précédent'}`}
@@ -239,21 +238,37 @@ function Workspace({ data, view, page, go, send, account, signOut, settingsExtra
                   {settingsExtra}
                 </>
               ) : screen === 'add' ? (
-                <Planner
-                  {...context}
-                  key={source?.meal.id ?? 'new'}
-                  {...(source ? { source: source.meal, actual: source.actual } : {})}
-                  finish={(d) => {
-                    setSource(undefined)
-                    navigate('today', { profileId: d.portions[0]!.profileId, date: d.date })
-                  }}
-                />
+                <>
+                  <Planner
+                    {...context}
+                    key={source?.meal.id ?? 'new'}
+                    {...(source ? { source: source.meal, actual: source.actual } : {})}
+                    finish={(d) => {
+                      setSource(undefined)
+                      navigate('today', { profileId: d.portions[0]!.profileId, date: d.date })
+                    }}
+                  />
+                  {!data.foods.some((food) => food.status === 'active') && (
+                    <details id="premier-aliment" className="w-entry">
+                      <summary>Nouvel aliment</summary>
+                      <FoodForm run={run} />
+                    </details>
+                  )}
+                </>
               ) : screen === 'library' ? (
                 <Library data={data} run={run} />
-              ) : screen === 'training' || screen === 'journal' ? (
-                <Activities {...context} journal={screen === 'journal'} />
-              ) : screen === 'shopping' ? (
-                <Shopping {...context} />
+              ) : screen === 'training' ? (
+                <TrainingActivities {...context} />
+              ) : screen === 'journal' ? (
+                <SiiJournal
+                  key={context.profile.siiConsentId}
+                  profile={context.profile}
+                  date={date}
+                  observations={data.siiObservations}
+                  timezone={data.siiTimezone}
+                  run={run}
+                  settings={() => navigate('settings')}
+                />
               ) : screen === 'calendar' ? (
                 <Calendar {...context} />
               ) : screen === 'insights' ? (

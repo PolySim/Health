@@ -99,6 +99,11 @@ const accountTables = {
   profiles: ['profiles', 'id,origin,name,color,timezone,archived,created_at'],
   healthConsents: ['health_consents', 'id,profile_id,purpose,notice_version,accepted_at,revoked_at'],
   journal: ['journal', 'id,profile_id,consent_id,date,weight,sleep,fatigue,stress,note,created_at'],
+  siiConsents: ['sii_consents', 'id,profile_id,purpose,notice_version,accepted_at,revoked_at'],
+  siiObservations: [
+    'sii_observations',
+    'id,profile_id,consent_id,date,observed_at,timezone,pain,bloating,bristol,urgency,incomplete,context,note,created_at',
+  ],
   profileSettings: ['profile_settings', 'profile_id,date,version,targets,restrictions,created_at,provenance'],
   foods: ['foods', 'id,family_id,version,status,detail,created_at'],
   recipes: ['recipes', 'id,version,detail,created_at'],
@@ -404,9 +409,11 @@ export async function buildExport(source: ArchiveSource): Promise<Uint8Array> {
           quantity:
             'Les portions et stocks suivent unit ou l’unité de référence de l’aliment ; composition des aliments pour 100 g ou 100 ml.',
           joins:
-            'Compte : *_id -> table correspondante ; kind + ref -> foods.id/recipes.id ; lignes repas -> meals.id, ingrédients -> recipes.id ; journal.(profile_id, consent_id) -> health_consents.(profile_id, id). Profil : profile_ref -> profiles.id. Les pseudonymes ne sont valides que dans ce ZIP.',
+            'Compte : *_id -> table correspondante ; kind + ref -> foods.id/recipes.id ; lignes repas -> meals.id, ingrédients -> recipes.id ; journal.(profile_id, consent_id) -> health_consents.(profile_id, id) ; sii_observations.(profile_id, consent_id) -> sii_consents.(profile_id, id). Profil : profile_ref -> profiles.id. Les pseudonymes ne sont valides que dans ce ZIP.',
           ...(source.scope === 'account'
             ? {
+                siiObservations:
+                  'Observations individuelles : date et fuseau IANA à la saisie ; observed_at (heure observée) et created_at (enregistrement) en UTC. Douleur et ballonnements : 0–10 ; Bristol : 1–7 ; urgence et évacuation incomplète : true/false. Zéro et false sont des valeurs renseignées, distinctes de null.',
                 foods:
                   'id identifie une version immuable ; family_id pointe sur foods.id de la version 1. status : active, superseded (remplacée), archived (archivée). Pour une version privée > 1, la provenance CIQUAL éventuelle décrit la fiche d’origine, pas les valeurs révisées.',
               }

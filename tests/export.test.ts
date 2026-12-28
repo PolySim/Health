@@ -8,7 +8,7 @@ import { promisify } from 'node:util'
 import { strFromU8, unzipSync } from 'fflate'
 import sharp from 'sharp'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import { healthNoticeVersion, type AssistedTargetRequest } from '../src/contracts'
+import { healthNoticeVersion, siiNoticeVersion, type AssistedTargetRequest } from '../src/contracts'
 import { csvCell, exportInputSchema } from '../src/server/export-archive'
 import {
   deleteExport,
@@ -213,6 +213,146 @@ describe.skipIf(!process.env.EXPORT_TEST_PG_SOCKET)('PostgreSQL et S3 local, sc�
     await pool.end()
     vi.unstubAllEnvs()
   })
+
+  it('SII : ZIP du compte seulement, retrait des anciens exports et purge de leurs objets', async () => {
+    const account = await owner()
+    const { id: profileId, siiConsentRevision } = await self(account, 'Profil SII fictif')
+    const note = '=Note SII fictive'
+    const context = 'Contexte SII fictif'
+    await runCommand(account, { type: 'enableHealthJournal', profileId, noticeVersion: healthNoticeVersion })
+    await runCommand(account, { type: 'journal', entry: { profileId, date, weight: '64.125' } })
+    await runCommand(account, {
+      type: 'training',
+      noteConsent: true,
+      entry: {
+        profileId,
+        date,
+        time: '08:30',
+        name: 'Séance fictive',
+        sport: 'Course',
+        minutes: 25,
+        status: 'done',
+        actualMinutes: 23,
+        note: 'Ressenti historique fictif',
+      },
+    })
+    await runCommand(account, {
+      type: 'enableSiiJournal',
+      profileId,
+      accepted: true,
+      noticeVersion: siiNoticeVersion,
+      expectedConsentRevision: siiConsentRevision!,
+    })
+    const consentId = (await getWorkspace(account, { date, profileId })).profiles[0]!.siiConsentId!
+    await runCommand(account, {
+      type: 'recordSiiObservation',
+      consentId,
+      entry: {
+        profileId,
+        date,
+        time: '10:24',
+        pain: 0,
+        bristol: 7,
+        urgency: false,
+        note,
+        context,
+      },
+    })
+    const profileJob = await requestExport(account, { ...options(profileId), sections: ['training'] })
+    expect(await processExportQueue()).toMatchObject({ job: 'ready' })
+    const profileZip = await download(account, profileJob.id)
+    expect(Object.keys(profileZip)).not.toContain('sii_observations.csv')
+    expect(Object.keys(profileZip)).not.toContain('sii_consents.csv')
+    for (const file of Object.keys(profileZip)) {
+      expect(text(profileZip, file)).not.toContain(note)
+      expect(text(profileZip, file)).not.toContain(context)
+      expect(text(profileZip, file)).not.toContain('Ressenti historique fictif')
+    }
+
+    const full = { scope: 'account', separator: ';' } as const
+    const old = await requestExport(account, full)
+    const oldObjectKeys = new Set(objects.keys())
+    expect(await processExportQueue()).toMatchObject({ job: 'ready' })
+    const oldObject = [...objects.keys()].find((key) => !oldObjectKeys.has(key))!
+    expect(oldObject).toBeTruthy()
+    const oldZip = await download(account, old.id)
+    const data = json(oldZip)
+    const consent = data.siiConsents[0]
+    expect(data.schemaVersion).toBe(3)
+    expect(data.siiConsents).toEqual([
+      {
+        id: expect.any(String),
+        profile_id: profileId,
+        purpose: 'personal_sii_journal',
+        notice_version: siiNoticeVersion,
+        accepted_at: expect.stringMatching(/Z$/),
+        revoked_at: null,
+      },
+    ])
+    const entry = data.siiObservations[0]
+    expect(data.siiObservations).toEqual([
+      {
+        id: expect.any(String),
+        profile_id: profileId,
+        consent_id: consent.id,
+        date,
+        observed_at: `${date}T09:24:00Z`,
+        timezone: 'Europe/Paris',
+        pain: 0,
+        bristol: 7,
+        bloating: null,
+        urgency: false,
+        incomplete: null,
+        note,
+        context,
+        created_at: expect.stringMatching(/Z$/),
+      },
+    ])
+    expect(text(oldZip, 'sii_observations.csv')).toContain(
+      `;${consent.id};${date};${entry.observed_at};Europe/Paris;0;;7;false;;${context};'${note};`,
+    )
+    expect(text(oldZip, 'sii_consents.csv')).toContain(
+      `${consent.id};${profileId};personal_sii_journal;${siiNoticeVersion};`,
+    )
+
+    const running = await requestExport(account, full)
+    const holdingPut = gate(),
+      holdingGet = gate()
+    putGate = holdingPut
+    getGate = holdingGet
+    const publishing = processExportQueue(),
+      downloading = readExport(account, old.id)
+    try {
+      await Promise.all([holdingPut.entered, holdingGet.entered])
+      const queued = await requestExport(account, full)
+      await runCommand(account, { type: 'withdrawSiiJournal', profileId, consentId })
+      expect((await listExports(account)).map(({ id }) => id)).toEqual([profileJob.id])
+      for (const id of [old.id, running.id, queued.id])
+        expect((await readExport(account, id)).status).toBe(404)
+    } finally {
+      holdingPut.resume()
+      holdingGet.resume()
+    }
+    expect(await publishing).toMatchObject({ job: 'abandoned' })
+    expect((await downloading).status).toBe(404)
+    expect(await processExportQueue()).toMatchObject({ job: 'idle', purged: 1, purgeErrors: 0 })
+    expect(objects.has(oldObject)).toBe(false)
+    expect(objects.size).toBe(oldObjectKeys.size)
+    expect((await readExport(account, profileJob.id)).status).toBe(200)
+    const fresh = await requestExport(account, full)
+    expect(await processExportQueue()).toMatchObject({ job: 'ready' })
+    const freshZip = await download(account, fresh.id)
+    const updated = json(freshZip)
+    expect(updated.siiObservations).toEqual([])
+    expect(updated.siiConsents).toEqual([{ ...consent, revoked_at: expect.stringMatching(/Z$/) }])
+    expect(updated.journal).toEqual(data.journal)
+    expect(updated.healthConsents).toEqual(data.healthConsents)
+    expect(updated.trainingHistory).toEqual(data.trainingHistory)
+    expect(text(freshZip, 'training_history.csv')).toContain('Ressenti historique fictif')
+    expect(text(freshZip, 'sii_observations.csv')).not.toContain(note)
+    expect(await deleteExport(account, profileJob.id)).toBe(true)
+    expect(await deleteExport(account, fresh.id)).toBe(true)
+  }, 20_000)
 
   it('dîner partagé : portions indépendantes, bilans distincts, courses consolidées et ZIP cloisonnés', async () => {
     const alice = await owner(),
@@ -851,6 +991,19 @@ describe.skipIf(!process.env.EXPORT_TEST_PG_SOCKET)('PostgreSQL et S3 local, sc�
     })
     await runCommand(account, { type: 'journal', entry: { profileId: p.id, date, weight: '68.123456789' } })
     await runCommand(account, {
+      type: 'enableSiiJournal',
+      profileId: p.id,
+      accepted: true,
+      noticeVersion: siiNoticeVersion,
+      expectedConsentRevision: p.siiConsentRevision!,
+    })
+    const consentId = (await getWorkspace(account, { date, profileId: p.id })).profiles[0]!.siiConsentId!
+    await runCommand(account, {
+      type: 'recordSiiObservation',
+      consentId,
+      entry: { profileId: p.id, date, time: '10:24', pain: 0 },
+    })
+    await runCommand(account, {
       type: 'food',
       food: {
         name: 'Riz fictif',
@@ -906,6 +1059,9 @@ describe.skipIf(!process.env.EXPORT_TEST_PG_SOCKET)('PostgreSQL et S3 local, sc�
     expect((await readMedia(cookie)).status).toBe(200)
     const ready = await requestExport(account, { scope: 'account' })
     expect(await processExportQueue()).toMatchObject({ job: 'ready' })
+    const backup = json(await download(account, ready.id))
+    expect(backup.siiConsents).toEqual([expect.objectContaining({ id: consentId, revoked_at: null })])
+    expect(backup.siiObservations).toEqual([expect.objectContaining({ consent_id: consentId, pain: 0 })])
 
     // Faire échouer le DELETE après le trigger métier : Better Auth ne doit pas avoir déjà commis ses propres DELETE.
     await pool.query(`CREATE FUNCTION public.synthetic_abort_account_delete() RETURNS trigger LANGUAGE plpgsql
@@ -923,6 +1079,9 @@ describe.skipIf(!process.env.EXPORT_TEST_PG_SOCKET)('PostgreSQL et S3 local, sc�
     }
     expect(await session(secondCookie)).toMatchObject({ id: account })
     expect(await listExports(account)).toEqual([expect.objectContaining({ id: ready.id, status: 'ready' })])
+    expect(
+      (await getWorkspace(account, { date, profileId: p.id, siiJournal: true })).siiObservations,
+    ).toEqual([expect.objectContaining({ pain: 0 })])
     expect((await readMedia(cookie)).status).toBe(200)
     expect(
       (await pool.query('SELECT id FROM public.cadence_media_purge WHERE id=$1', [mediaId])).rowCount,
@@ -982,6 +1141,8 @@ describe.skipIf(!process.env.EXPORT_TEST_PG_SOCKET)('PostgreSQL et S3 local, sc�
         ['cadence_households', 'owner_id'],
         ['cadence_profiles', 'owner_id'],
         ['cadence_journal', 'owner_id'],
+        ['cadence_sii_consents', 'owner_id'],
+        ['cadence_sii_observations', 'owner_id'],
         ['cadence_leftover_batches', 'owner_id'],
         ['media_assets', 'owner_id'],
       ]) {

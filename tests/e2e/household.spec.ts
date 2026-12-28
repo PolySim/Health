@@ -1,3 +1,4 @@
+import { realpath } from 'node:fs/promises'
 import { performance } from 'node:perf_hooks'
 import type { Page } from '@playwright/test'
 import {
@@ -48,17 +49,30 @@ async function adjustRice(page: Page, before: string, after: string) {
   await expect(page.getByRole('status')).toContainText('Réel mis à jour.')
 }
 
-async function shopping(page: Page, amounts: Record<string, string>) {
-  const list = page.getByTestId('shopping-list')
-  await expect(list.getByRole('article')).toHaveCount(Object.keys(amounts).length)
-  for (const [ingredient, amount] of Object.entries(amounts)) {
-    const item = list
-      .getByRole('article')
-      .filter({ has: page.getByRole('checkbox', { name: ingredient, exact: true }) })
-    await expect(item.locator('strong')).toHaveText(amount)
-  }
-  if (!Object.keys(amounts).length)
-    await expect(list.getByRole('heading', { name: 'Aucun achat pour cette sélection' })).toBeVisible()
+async function shopping(page: Page, amounts: Record<string, string>, original = false) {
+  // Rejouer le calcul domaine sur la DB éphémère où le scénario vient de saisir le repas.
+  // Refuser une DB de développement, même locale : aucune route de test n’est publiée par l’application.
+  const socket = await realpath(process.env.MEDIA_TEST_PG_SOCKET ?? '/nonexistent-cadence-test')
+  const port = process.env.CADENCE_TEST_PG_PORT
+  if (
+    !/^\/(?:private\/)?tmp\/cadence-media\.[A-Za-z0-9]+$/.test(socket) ||
+    !port ||
+    !/^\d+$/.test(port) ||
+    process.env.DATABASE_URL !== `postgres://127.0.0.1:${port}/cadence_media_test`
+  )
+    throw new Error('T03 requiert la base éphémère de pnpm test:postgres --e2e.')
+  const response = await page.request.get('/api/auth/get-session')
+  expect(response.status()).toBe(200)
+  const { user } = (await response.json()) as { user: { id: string; email: string } }
+  expect(user.email).toMatch(/^cadence-e2e-[\da-f-]+@example\.test$/)
+  const { getWorkspace } = await import('../../src/server/workspace.server')
+  const result = await getWorkspace(user.id, { date: '2030-06-15', original })
+  expect(result.shopping).toHaveLength(Object.keys(amounts).length)
+  expect(
+    Object.fromEntries(
+      result.shopping.map((item) => [`${item.name} · ${item.state}`, `${item.quantity} ${item.unit}`]),
+    ),
+  ).toEqual(amounts)
 }
 
 async function setupDemo(page: Page) {
@@ -109,9 +123,13 @@ test('T03 – dîner favori partagé, réalisés et courses indépendants', asyn
     'Tofu · égoutté': '120 g',
     'Huile · tel que vendu': '20 g',
   }
-  await go(page, 'Courses')
-  await expect(page.getByRole('checkbox', { name: 'Alex', exact: true })).toBeChecked()
-  await expect(page.getByRole('checkbox', { name: 'Camille', exact: true })).toBeChecked()
+  await expect(page.getByRole('navigation').getByRole('button', { name: 'Courses' })).toHaveCount(0)
+  for (const legacy of ['/shopping', '/courses', new URL(alexUrl).pathname.replace('/today', '/shopping')]) {
+    await page.goto(`${legacy}?date=2030-06-15&original=oui`)
+    await expect(page.getByTestId('daily-summary')).toBeVisible()
+    await expect(page).toHaveURL(/\/today\?date=2030-06-15$/)
+    await expect(page.getByRole('heading', { name: 'Courses', exact: true })).toHaveCount(0)
+  }
   await shopping(page, all)
 
   // Aujourd’hui resets the date, so revisit the recorded profile/date URL.
@@ -120,7 +138,6 @@ test('T03 – dîner favori partagé, réalisés et courses indépendants', asyn
   await adjustRice(page, '120', '100')
   await checkDinner(page, alexPlan, 'Riz 100 g · Poulet 150 g · Huile 10 g')
   await energy(page, '620', '—', '620')
-  await go(page, 'Courses')
   await shopping(page, { 'Riz · cru': '80 g', 'Tofu · égoutté': '120 g', 'Huile · tel que vendu': '10 g' })
   await page.goto(alexUrl)
   await selectProfile(page, 'Camille')
@@ -135,19 +152,8 @@ test('T03 – dîner favori partagé, réalisés et courses indépendants', asyn
   await adjustRice(page, '60', '50')
   await checkDinner(page, camillePlan, 'Riz 50 g · Tofu 120 g · Huile 10 g')
   await energy(page, '433', '—', '433')
-  await go(page, 'Courses')
-  // Reload to assert server state rather than the transient empty navigation placeholder.
-  await expect(page.getByRole('heading', { name: 'Courses', exact: true })).toBeVisible()
-  await page.reload()
   await shopping(page, {})
-  await chooseOption(page, combobox(page, 'Repas inclus'), 'Plan original')
-  await shopping(page, all)
-  if (process.env.CADENCE_VISUAL_EVIDENCE === 'true') {
-    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
-      page.viewportSize()!.width,
-    )
-    await page.screenshot({ path: info.outputPath('courses.png'), fullPage: true })
-  }
+  await shopping(page, all, true)
 
   await page.goto(camilleUrl)
   await checkDinner(page, camillePlan, 'Riz 50 g · Tofu 120 g · Huile 10 g')
@@ -162,12 +168,12 @@ test('T03 – dîner favori partagé, réalisés et courses indépendants', asyn
   await selectProfile(page, 'Alex')
   await checkDinner(page, alexPlan, 'Riz 100 g · Poulet 150 g · Huile 10 g')
   await energy(page, '620', '—', '620')
-  await go(page, 'Courses')
-  await expect(page.getByRole('heading', { name: 'Courses', exact: true })).toBeVisible()
-  await page.reload()
   await shopping(page, {})
-  await chooseOption(page, combobox(page, 'Repas inclus'), 'Plan original')
-  await shopping(page, { 'Riz · cru': '120 g', 'Poulet · cru': '150 g', 'Huile · tel que vendu': '10 g' })
+  await shopping(
+    page,
+    { 'Riz · cru': '120 g', 'Poulet · cru': '150 g', 'Huile · tel que vendu': '10 g' },
+    true,
+  )
 })
 
 const water = (page: Page) =>

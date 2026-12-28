@@ -21,8 +21,11 @@ if (createEnv) {
   }
 }
 
-// Toujours le S3 de démonstration ; ce script ne lit aucune clé ni URL de production.
-const endpoint = 'http://127.0.0.1:5833'
+// Uniquement S3 sur loopback et identifiants fictifs. La recette peut isoler son propre port.
+const port = createEnv ? '5833' : (process.argv[3] ?? '5833')
+if (!/^[1-9]\d{0,4}$/.test(port) || Number(port) > 65535 || port === '3121')
+  throw new Error('Port S3 de fixture invalide.')
+const endpoint = `http://127.0.0.1:${port}`
 const s3 = new S3Client({
   endpoint,
   region: 'us-east-1',

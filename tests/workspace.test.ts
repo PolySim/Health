@@ -8,6 +8,8 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import {
   calendarRange,
   healthNoticeVersion,
+  siiNoticeVersion,
+  siiTimezoneUnavailable,
   type CalendarCopy,
   type CalendarMove,
   type AssistedTargetRequest,
@@ -79,6 +81,17 @@ const food: Omit<Food, 'id'> = {
 }
 const legacyOwner = 'fixture-before-food-revisions'
 const legacyFoodId = randomUUID()
+const legacyProfileId = randomUUID()
+const legacyHealthConsent = randomUUID()
+const legacyJournalId = randomUUID()
+const legacyCet = {
+  owner: 'fixture-before-sii-timezone',
+  profileId: randomUUID(),
+  consentId: randomUUID(),
+  observationId: randomUUID(),
+  date: '2026-07-01',
+  observedAt: '2026-07-01T22:30:00+00:00',
+}
 const inactiveFood = 'ancienne fiche ou un aliment archivé'
 const newProof = () => `r_${randomBytes(32).toString('base64url')}`
 const grams = (ref: string, quantity: string): Line[] => [{ kind: 'food', ref, unit: 'g', quantity }]
@@ -201,6 +214,39 @@ async function startDb() {
   await admin.query(
     await readFile(new URL('../migrations/015_consent_receipt_retry.sql', import.meta.url), 'utf8'),
   )
+  await admin.query(
+    `INSERT INTO public.cadence_profiles (owner_id,id,name,timezone,color,origin)
+    VALUES ($1,$2,'Profil historique',$3,$4,'self')`,
+    [legacyOwner, legacyProfileId, timezone, color],
+  )
+  await admin.query(
+    `INSERT INTO public.cadence_health_consents (owner_id,profile_id,id,purpose,notice_version)
+    VALUES ($1,$2,$3,'personal_health_journal',$4)`,
+    [legacyOwner, legacyProfileId, legacyHealthConsent, healthNoticeVersion],
+  )
+  await admin.query(
+    `INSERT INTO public.cadence_journal (owner_id,profile_id,id,consent_id,date,weight,sleep)
+    VALUES ($1,$2,$3,$4,$5,64.125,0)`,
+    [legacyOwner, legacyProfileId, legacyJournalId, legacyHealthConsent, date],
+  )
+  await admin.query(await readFile(new URL('../migrations/017_sii_journal.sql', import.meta.url), 'utf8'))
+  const { owner, profileId, consentId, observationId, date: recordedOn, observedAt } = legacyCet
+  await admin.query('INSERT INTO public.cadence_households (owner_id) VALUES ($1)', [owner])
+  await admin.query(
+    `INSERT INTO public.cadence_profiles (owner_id,id,name,timezone,color,origin)
+    VALUES ($1,$2,'Profil CET historique','CET',$3,'self')`,
+    [owner, profileId, color],
+  )
+  await admin.query(
+    `INSERT INTO public.cadence_sii_consents (owner_id,profile_id,id,notice_version) VALUES ($1,$2,$3,$4)`,
+    [owner, profileId, consentId, siiNoticeVersion],
+  )
+  await admin.query(
+    `INSERT INTO public.cadence_sii_observations (owner_id,profile_id,id,consent_id,date,observed_at,timezone,pain)
+    VALUES ($1,$2,$3,$4,$5,$6,'CET',1)`,
+    [owner, profileId, observationId, consentId, recordedOn, observedAt],
+  )
+  await admin.query(await readFile(new URL('../migrations/018_sii_timezone.sql', import.meta.url), 'utf8'))
   await maintenance.query(`CREATE ROLE "${pg.login}" LOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS`)
   loginCreated = true
   await maintenance.query(`GRANT cadence_scope TO "${pg.login}"`)
@@ -256,6 +302,457 @@ describe.skipIf(!pg.socket)('Domaine workspace sur PostgreSQL isolé', () => {
     expect((await exportAccountData(legacyOwner)).shopping).toEqual([
       { food_id: legacyFoodId, checked: true, stock: '12.000000000' },
     ])
+  })
+
+  it('Migration 017 : aucune conversion du poids ni du consentement antérieurs', async () => {
+    const view = { date, profileId: legacyProfileId, siiJournal: true } as const
+    const before = await exportAccountData(legacyOwner)
+    expect(before.journal).toEqual([
+      expect.objectContaining({ id: legacyJournalId, weight: '64.125', sleep: 0 }),
+    ])
+    expect(before.healthConsents).toEqual([
+      expect.objectContaining({ id: legacyHealthConsent, revoked_at: null }),
+    ])
+    expect(before.siiConsents).toEqual([])
+    const profile = (await getWorkspace(legacyOwner, view)).profiles[0]!
+    expect(profile).toMatchObject({ healthJournal: 'enabled', siiJournal: 'disabled' })
+    await runCommand(legacyOwner, {
+      type: 'enableSiiJournal',
+      profileId: legacyProfileId,
+      accepted: true,
+      noticeVersion: siiNoticeVersion,
+      expectedConsentRevision: profile.siiConsentRevision!,
+    })
+    expect(await getWorkspace(legacyOwner, view)).toMatchObject({ journal: [], siiObservations: [] })
+    expect((await getWorkspace(legacyOwner, { ...view, healthJournal: true })).journal).toEqual([
+      expect.objectContaining({ id: legacyJournalId, weight: '64.125', sleep: 0 }),
+    ])
+    const { journal, healthConsents, shopping } = await exportAccountData(legacyOwner)
+    expect({ journal, healthConsents, shopping }).toEqual({
+      journal: before.journal,
+      healthConsents: before.healthConsents,
+      shopping: before.shopping,
+    })
+  })
+
+  it('SII : refuse une activation préparée avant le retrait et permet une nouvelle acceptation', async () => {
+    const { owner, first: profileId } = await household('sii-replay-enable')
+    const settings = async () => (await view(owner)).profiles.find(({ id }) => id === profileId)!
+    const accept = ({ siiConsentRevision }: Awaited<ReturnType<typeof settings>>) =>
+      ({
+        type: 'enableSiiJournal',
+        profileId,
+        noticeVersion: siiNoticeVersion,
+        accepted: true,
+        expectedConsentRevision: siiConsentRevision!,
+      }) as const
+    const firstActivation = accept(await settings())
+    const delayedActivation = accept(await settings())
+    expect(delayedActivation).toEqual(firstActivation)
+    await runCommand(owner, firstActivation)
+    const active = await settings()
+    await runCommand(owner, { type: 'withdrawSiiJournal', profileId, consentId: active.siiConsentId! })
+    const withdrawn = await settings()
+    expect(withdrawn).toMatchObject({ siiJournal: 'disabled', siiConsentId: null })
+    expect(withdrawn.siiConsentRevision).not.toBe(delayedActivation.expectedConsentRevision)
+
+    const beforeReplay = (await exportAccountData(owner)).siiConsents
+    expect(beforeReplay).toEqual([expect.objectContaining({ revoked_at: expect.any(String) })])
+    await expect(runCommand(owner, delayedActivation)).rejects.toThrow('L’accord SII a changé')
+    expect(await settings()).toEqual(withdrawn)
+    expect((await exportAccountData(owner)).siiConsents).toEqual(beforeReplay)
+
+    await runCommand(owner, accept(withdrawn))
+    expect(await settings()).toMatchObject({ siiJournal: 'enabled' })
+    const consents = (await exportAccountData(owner)).siiConsents
+    expect(consents).toHaveLength(2)
+    expect(consents.filter(({ revoked_at }) => revoked_at === null)).toEqual([
+      expect.objectContaining({ id: (await settings()).siiConsentId, revoked_at: null }),
+    ])
+  })
+
+  it('SII : accord indépendant, jours/heures, zéros, profils tiers, retrait atomique et réactivation', async () => {
+    const h = await household('sii', true)
+    const outsider = await household('sii-outsider')
+    const profileId = h.first
+    const read = (owner = h.owner, id = profileId, on = date) =>
+      getWorkspace(owner, { date: on, profileId: id, siiJournal: true })
+    const settings = async () => (await read()).profiles.find(({ id }) => id === profileId)!
+    const enable = {
+      type: 'enableSiiJournal',
+      profileId,
+      noticeVersion: siiNoticeVersion,
+      accepted: true,
+      expectedConsentRevision: (await settings()).siiConsentRevision!,
+    } as const
+    const record = (
+      consentId: string,
+      entry: Partial<Extract<Command, { type: 'recordSiiObservation' }>['entry']> = {},
+    ): Command => ({
+      type: 'recordSiiObservation',
+      consentId,
+      entry: { profileId, date, time: '09:15', pain: 0, ...entry },
+    })
+    const previousConsent = randomUUID()
+    const staleConsent = 'L’accord SII a changé ou a été retiré.'
+    await expect(runCommand(h.owner, record(previousConsent))).rejects.toThrow(staleConsent)
+    await expect(runCommand(h.owner, { ...enable, profileId: h.other })).rejects.toThrow(
+      'votre propre profil',
+    )
+    await expect(runCommand(outsider.owner, enable)).rejects.toThrow(unavailable)
+    await runCommand(h.owner, enable)
+    const deviceA = await settings()
+    await expect(runCommand(h.owner, enable)).rejects.toThrow(staleConsent)
+    const deviceB = await settings()
+    const consentA = deviceA.siiConsentId!
+    expect(deviceB).toMatchObject({
+      healthJournal: 'disabled',
+      siiJournal: 'enabled',
+      siiConsentId: consentA,
+    })
+    expect(consentA).toEqual(expect.any(String))
+    const withdraw = { type: 'withdrawSiiJournal', profileId, consentId: consentA } as const
+    const save = (entry?: Parameters<typeof record>[1]) => runCommand(h.owner, record(consentA, entry))
+    await expect(save({ profileId: h.other })).rejects.toThrow('votre propre profil')
+    await expect(runCommand(h.owner, { ...withdraw, profileId: h.other })).rejects.toThrow(
+      'votre propre profil',
+    )
+    await expect(runCommand(outsider.owner, withdraw)).rejects.toThrow(unavailable)
+    await expect(runCommand(outsider.owner, record(consentA))).rejects.toThrow(unavailable)
+    await expect(save({ date: tomorrow, time: '02:30' })).rejects.toThrow('Cette heure n’existe pas')
+    const autumn = '2026-10-25'
+    await expect(save({ date: autumn, time: '02:30' })).rejects.toThrow('Cette heure existe deux fois')
+    expect((await read(h.owner, profileId, autumn)).siiObservations).toEqual([])
+    await expect(save({ date: '0001-01-01', time: '00:00' })).rejects.toThrow('hors période prise en charge')
+    await save({ time: '19:50', bloating: 10, urgency: false, incomplete: true, bristol: 7 })
+    await save({ bristol: 1, context: 'Contexte fictif', note: 'Observation fictive' })
+    await save({ date: tomorrow, time: '04:50' })
+    const entries = (await read()).siiObservations
+    expect(entries).toEqual([
+      expect.objectContaining({
+        pain: 0,
+        bristol: 1,
+        timezone,
+        observedAt: '2026-03-28T08:15:00+00:00',
+        createdAt: expect.any(String),
+      }),
+      expect.objectContaining({
+        pain: 0,
+        bloating: 10,
+        urgency: false,
+        incomplete: true,
+        bristol: 7,
+        observedAt: '2026-03-28T18:50:00+00:00',
+      }),
+    ])
+    expect(entries[0]).not.toHaveProperty('urgency')
+    expect((await read(h.owner, profileId, tomorrow)).siiObservations[0]?.observedAt).toBe(
+      '2026-03-29T02:50:00+00:00',
+    )
+    expect((await view(h.owner)).siiObservations).toEqual([])
+    const guestView = await read(h.owner, h.other)
+    expect(guestView.siiObservations).toEqual([])
+    expect(guestView.profiles.find(({ id }) => id === h.other)).toMatchObject({
+      siiConsentId: null,
+      siiConsentRevision: null,
+    })
+    const outsiderView = await read(outsider.owner)
+    expect(outsiderView.siiObservations).toEqual([])
+    expect(outsiderView.profiles.some(({ siiConsentId }) => siiConsentId === consentA)).toBe(false)
+    const before = await exportAccountData(h.owner)
+    expect(before.siiConsents).toHaveLength(1)
+    expect(before.siiObservations).toHaveLength(3)
+    expect((await exportAccountData(outsider.owner)).siiObservations).toEqual([])
+
+    const job = randomUUID()
+    await admin.query(
+      `INSERT INTO public.cadence_export_jobs (id,owner_id,scope,options)
+      VALUES ($1,$2,'account','{"scope":"account","separator":","}')`,
+      [job, h.owner],
+    )
+    await admin.query(`CREATE FUNCTION public.synthetic_abort_sii_withdrawal() RETURNS trigger LANGUAGE plpgsql
+      AS $$ BEGIN RAISE EXCEPTION 'synthetic rollback'; END $$;
+      CREATE TRIGGER synthetic_abort_sii_withdrawal AFTER UPDATE ON public.cadence_export_jobs
+      FOR EACH ROW EXECUTE FUNCTION public.synthetic_abort_sii_withdrawal()`)
+    try {
+      await expect(runCommand(h.owner, withdraw)).rejects.toThrow('Opération indisponible')
+      expect((await read()).siiObservations).toEqual(entries)
+      expect((await listExports(h.owner)).map(({ id }) => id)).toContain(job)
+    } finally {
+      await admin.query(`DROP TRIGGER synthetic_abort_sii_withdrawal ON public.cadence_export_jobs;
+        DROP FUNCTION public.synthetic_abort_sii_withdrawal()`)
+    }
+    await runCommand(h.owner, { type: 'archiveProfile', profileId, archived: true })
+    await expect(save()).rejects.toThrow('Ce profil est archivé.')
+    await runCommand(h.owner, withdraw)
+    expect(await listExports(h.owner)).toEqual([])
+    const after = await exportAccountData(h.owner)
+    expect(after.siiObservations).toEqual([])
+    expect(after.siiConsents).toEqual([{ ...before.siiConsents[0], revoked_at: expect.any(String) }])
+    expect(Date.parse(String(after.siiConsents[0]?.revoked_at))).toBeGreaterThanOrEqual(
+      Date.parse(String(after.siiConsents[0]?.accepted_at)),
+    )
+    await runCommand(h.owner, { type: 'archiveProfile', profileId, archived: false })
+    await expect(save()).rejects.toThrow(staleConsent)
+    await expect(runCommand(h.owner, withdraw)).rejects.toThrow(staleConsent)
+    await runCommand(h.owner, { ...enable, expectedConsentRevision: (await settings()).siiConsentRevision! })
+    const renewed = await read()
+    const consentB = renewed.profiles.find(({ id }) => id === profileId)!.siiConsentId!
+    expect(consentB).toEqual(expect.any(String))
+    expect(consentB).not.toBe(consentA)
+    expect(renewed.siiObservations).toEqual([])
+    await runCommand(h.owner, record(consentB, { pain: 4 }))
+    const currentJob = randomUUID()
+    await admin.query(
+      `INSERT INTO public.cadence_export_jobs (id,owner_id,scope,options)
+      VALUES ($1,$2,'account','{"scope":"account","separator":","}')`,
+      [currentJob, h.owner],
+    )
+    const current = await exportAccountData(h.owner)
+    expect(current.siiConsents).toHaveLength(2)
+    expect(current.siiObservations).toEqual([expect.objectContaining({ consent_id: consentB, pain: 4 })])
+
+    // Les deux commandes du second appareil ont été préparées avec A. Elles doivent
+    // attendre le verrou du foyer avant de vérifier l’accord, puis laisser B intact.
+    await admin.query('BEGIN')
+    await admin.query('SELECT 1 FROM public.cadence_households WHERE owner_id=$1 FOR UPDATE', [h.owner])
+    const replays = Promise.allSettled([
+      runCommand(h.owner, record(deviceB.siiConsentId!)),
+      runCommand(h.owner, { ...withdraw, consentId: deviceB.siiConsentId! }),
+    ])
+    let waiting = 0
+    try {
+      const deadline = performance.now() + 2_000
+      while (performance.now() < deadline) {
+        await admin.query('SELECT pg_stat_clear_snapshot()')
+        const { rows } = await admin.query<{ n: number }>(
+          `SELECT count(*)::int AS n FROM pg_stat_activity
+          WHERE datname=current_database() AND application_name=$1 AND wait_event_type='Lock'`,
+          [pg.login],
+        )
+        waiting = rows[0]!.n
+        if (waiting === 2) break
+        await pause(10)
+      }
+    } finally {
+      await admin.query('ROLLBACK')
+      await replays
+    }
+    expect(waiting).toBe(2)
+    for (const result of await replays)
+      expect(result).toMatchObject({
+        status: 'rejected',
+        reason: { message: expect.stringContaining(staleConsent) },
+      })
+    expect(await exportAccountData(h.owner)).toMatchObject({
+      siiConsents: current.siiConsents,
+      siiObservations: current.siiObservations,
+    })
+    expect((await listExports(h.owner)).map(({ id }) => id)).toEqual([currentJob])
+    await removeProfile(h.owner, profileId, 'Profil A')
+    expect(await exportAccountData(h.owner)).toMatchObject({ siiConsents: [], siiObservations: [] })
+  })
+
+  it('SII : résout un ancien profil CET pour l’été et le DST sans déplacer son historique', async () => {
+    const { owner, profileId, consentId, observationId, date, observedAt } = legacyCet
+    const read = (on = date) => getWorkspace(owner, { date: on, profileId, siiJournal: true })
+    const save = (on: string, time: string) =>
+      runCommand(owner, {
+        type: 'recordSiiObservation',
+        consentId,
+        entry: { profileId, date: on, time, pain: 0 },
+      })
+    const historic = { id: observationId, date, timezone: 'CET', observedAt, localTime: '23:30' }
+    expect(await read()).toMatchObject({
+      profiles: [expect.objectContaining({ timezone: 'CET' })],
+      siiTimezone: 'Europe/Brussels',
+      siiObservations: [historic],
+    })
+    const db = await pool.connect()
+    try {
+      await expect(
+        asScope(db, owner, () =>
+          db.query(
+            `INSERT INTO public.cadence_sii_observations (owner_id,profile_id,id,consent_id,date,observed_at,timezone,pain)
+            VALUES ($1,$2,$3,$4,$5,'2026-07-01 11:00:00+00','CET',0)`,
+            [owner, profileId, randomUUID(), consentId, date],
+          ),
+        ),
+      ).rejects.toMatchObject({ code: '42501' })
+    } finally {
+      db.release()
+    }
+    await expect(save('2026-03-29', '02:30')).rejects.toThrow('Cette heure n’existe pas')
+    await expect(save('2026-10-25', '02:30')).rejects.toThrow('Cette heure existe deux fois')
+    await save(date, '12:00')
+    await save(date, '00:15')
+    const { siiObservations: entries } = await read()
+    expect(entries).toMatchObject([
+      { date, timezone: 'Europe/Brussels', observedAt: '2026-06-30T22:15:00+00:00', localTime: '00:15' },
+      { date, timezone: 'Europe/Brussels', observedAt: '2026-07-01T10:00:00+00:00', localTime: '12:00' },
+      historic,
+    ])
+    const noon = entries[1]!
+    const clock = new Intl.DateTimeFormat('fr-FR', { timeZone: noon.timezone, timeStyle: 'short' })
+    expect(clock.format(new Date(noon.observedAt))).toBe('12:00')
+    expect((await read('2026-07-02')).siiObservations).toEqual([])
+    expect((await exportAccountData(owner)).siiObservations).toContainEqual(
+      expect.objectContaining({ id: observationId, date, observed_at: observedAt, timezone: 'CET' }),
+    )
+  })
+
+  it.each([
+    ['Europe/Paris', 'Europe/Paris', '2026-07-01T10:00:00+00:00'],
+    ['UTC', 'Etc/UTC', '2026-07-01T12:00:00+00:00'],
+    ['Japan', 'Japan', '2026-07-01T03:00:00+00:00'],
+    ['EST5EDT', null, undefined],
+  ])('SII : vérifie la résolution du fuseau de profil %s', async (timezone, resolved, observedAt) => {
+    const owner = `test-sii-zone-${randomUUID()}`
+    await runCommand(owner, { type: 'createProfile', name: 'Profil fictif', timezone, color })
+    const { id: profileId, siiConsentRevision } = (await view(owner)).profiles[0]!
+    await runCommand(owner, {
+      type: 'enableSiiJournal',
+      profileId,
+      noticeVersion: siiNoticeVersion,
+      accepted: true,
+      expectedConsentRevision: siiConsentRevision!,
+    })
+    const on = '2026-07-01'
+    const read = () => getWorkspace(owner, { date: on, profileId, siiJournal: true })
+    const settings = await read()
+    expect(settings.siiTimezone).toBe(resolved)
+    const write = runCommand(owner, {
+      type: 'recordSiiObservation',
+      consentId: settings.profiles[0]!.siiConsentId!,
+      entry: { profileId, date: on, time: '12:00', pain: 0 },
+    })
+    if (!resolved) {
+      await expect(write).rejects.toThrow(siiTimezoneUnavailable)
+      expect((await exportAccountData(owner)).siiObservations).toEqual([])
+    } else {
+      await write
+      expect((await read()).siiObservations).toMatchObject([
+        { timezone: resolved, observedAt, localTime: '12:00' },
+      ])
+    }
+  })
+
+  it('SII : distingue les heures normales des transitions de trente minutes', async () => {
+    const owner = `test-sii-lord-howe-${randomUUID()}`
+    await runCommand(owner, {
+      type: 'createProfile',
+      name: 'Profil fictif',
+      timezone: 'Australia/Lord_Howe',
+      color,
+    })
+    const { id: profileId, siiConsentRevision } = (await view(owner)).profiles[0]!
+    await runCommand(owner, {
+      type: 'enableSiiJournal',
+      profileId,
+      noticeVersion: siiNoticeVersion,
+      accepted: true,
+      expectedConsentRevision: siiConsentRevision!,
+    })
+    const consentId = (await view(owner)).profiles[0]!.siiConsentId!
+    const save = (date: string, time: string) =>
+      runCommand(owner, {
+        type: 'recordSiiObservation',
+        consentId,
+        entry: { profileId, date, time, pain: 0 },
+      })
+    await expect(save('2026-04-05', '01:45')).rejects.toThrow('Cette heure existe deux fois')
+    await expect(save('2026-10-04', '02:15')).rejects.toThrow('Cette heure n’existe pas')
+    await save('2026-04-05', '02:00')
+    await save('2026-10-04', '02:30')
+    expect((await exportAccountData(owner)).siiObservations).toEqual([
+      expect.objectContaining({ observed_at: '2026-04-04T15:30:00+00:00' }),
+      expect.objectContaining({ observed_at: '2026-10-03T15:30:00+00:00' }),
+    ])
+  })
+
+  it('SII : RLS forcée sous cadence_scope, écritures interdites sans profil propre et accord actif', async () => {
+    const h = await household('sii-rls', true)
+    const foreign = await household('sii-rls-other')
+    const { rows } = await admin.query(`SELECT relrowsecurity,relforcerowsecurity FROM pg_class WHERE oid IN
+      ('public.cadence_sii_consents'::regclass,'public.cadence_sii_observations'::regclass)`)
+    expect(rows).toEqual(Array(2).fill({ relrowsecurity: true, relforcerowsecurity: true }))
+    const db = await pool.connect()
+    const consent = randomUUID()
+    const record = (owner: string, profileId: string, proof: string = consent, pain: number | null = 0) =>
+      db.query(
+        `INSERT INTO public.cadence_sii_observations (owner_id,profile_id,id,consent_id,date,observed_at,timezone,pain)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+        [owner, profileId, randomUUID(), proof, date, `${date}T08:15:00Z`, timezone, pain],
+      )
+    const addConsent = (owner: string, profileId: string) =>
+      db.query(
+        'INSERT INTO public.cadence_sii_consents (owner_id,profile_id,id,notice_version) VALUES ($1,$2,$3,$4)',
+        [owner, profileId, consent, siiNoticeVersion],
+      )
+    try {
+      await expect(asScope(db, h.owner, () => record(h.owner, h.first))).rejects.toMatchObject({
+        code: '23503',
+      })
+      await expect(asScope(db, h.owner, () => addConsent(h.owner, h.other))).rejects.toMatchObject({
+        code: '42501',
+      })
+      await expect(asScope(db, foreign.owner, () => addConsent(h.owner, h.first))).rejects.toMatchObject({
+        code: '42501',
+      })
+      await expect(asScope(db, null, () => addConsent(h.owner, h.first))).rejects.toMatchObject({
+        code: '42501',
+      })
+      await expect(
+        asScope(db, h.owner, async () => {
+          await addConsent(h.owner, h.first)
+          await record(h.owner, h.first, consent, null)
+        }),
+      ).rejects.toMatchObject({ code: '23514' })
+      await expect(
+        asScope(db, h.owner, async () => {
+          await addConsent(h.owner, h.first)
+          await record(h.owner, h.first, consent, 11)
+        }),
+      ).rejects.toMatchObject({ code: '23514' })
+      const profile = (await view(h.owner)).profiles.find(({ id }) => id === h.first)!
+      await runCommand(h.owner, {
+        type: 'enableSiiJournal',
+        profileId: h.first,
+        accepted: true,
+        noticeVersion: siiNoticeVersion,
+        expectedConsentRevision: profile.siiConsentRevision!,
+      })
+      const proof = (await view(h.owner)).profiles.find(({ id }) => id === h.first)!.siiConsentId!
+      await runCommand(h.owner, {
+        type: 'recordSiiObservation',
+        consentId: proof,
+        entry: { profileId: h.first, date, time: '09:15', pain: 0 },
+      })
+      await expect(asScope(db, h.owner, () => record(h.owner, h.other, proof))).rejects.toMatchObject({
+        code: '42501',
+      })
+      await expect(asScope(db, foreign.owner, () => record(h.owner, h.first, proof))).rejects.toMatchObject({
+        code: '42501',
+      })
+      for (const owner of [foreign.owner, null])
+        await asScope(db, owner, async () => {
+          expect((await db.query('SELECT id FROM public.cadence_sii_consents')).rows).toEqual([])
+          expect((await db.query('SELECT id FROM public.cadence_sii_observations')).rows).toEqual([])
+          expect(
+            (await db.query('UPDATE public.cadence_sii_consents SET revoked_at=now() RETURNING id')).rows,
+          ).toEqual([])
+          expect((await db.query('DELETE FROM public.cadence_sii_observations RETURNING id')).rows).toEqual(
+            [],
+          )
+        })
+      await asScope(db, h.owner, async () => {
+        await db.query('UPDATE public.cadence_sii_consents SET revoked_at=now() WHERE id=$1', [proof])
+        expect((await db.query('SELECT id FROM public.cadence_sii_observations')).rows).toEqual([])
+        await expect(record(h.owner, h.first, proof)).rejects.toMatchObject({ code: '23503' })
+      })
+    } finally {
+      db.release()
+    }
   })
 
   it('CIQUAL : catalogue facultatif, recherche bornée et copie privée stable après publication', async () => {
@@ -532,7 +1029,9 @@ describe.skipIf(!pg.socket)('Domaine workspace sur PostgreSQL isolé', () => {
         type: 'journal',
         entry: { profileId, ...observation },
       })
-    const initial = await view(h.owner)
+    const readJournal = (owner = h.owner, options: { profileId?: string; date?: string } = {}) =>
+      getWorkspace(owner, { date, healthJournal: true, ...options })
+    const initial = await readJournal()
     expect(initial.profiles.map(({ healthJournal }) => healthJournal)).toEqual(['disabled', 'unavailable'])
     expect(initial.journal).toEqual([])
     await expect(save()).rejects.toThrow('Activez le journal')
@@ -557,7 +1056,8 @@ describe.skipIf(!pg.socket)('Domaine workspace sur PostgreSQL isolé', () => {
     }
     await save()
     await expect(save(outsider.owner)).rejects.toThrow(unavailable)
-    const enabled = await view(h.owner)
+    expect((await view(h.owner)).journal).toEqual([])
+    const enabled = await readJournal()
     expect(enabled.profiles[0]?.healthJournal).toBe('enabled')
     expect(enabled.journal).toEqual([
       {
@@ -569,9 +1069,9 @@ describe.skipIf(!pg.socket)('Domaine workspace sur PostgreSQL isolé', () => {
       },
     ])
     expect(enabled.summary).toEqual(initial.summary)
-    expect((await getWorkspace(h.owner, { profileId: h.other, date })).journal).toEqual([])
-    expect((await getWorkspace(h.owner, { profileId: h.first, date: tomorrow })).journal).toEqual([])
-    expect((await getWorkspace(outsider.owner, { profileId: h.first, date })).journal).toEqual([])
+    expect((await readJournal(h.owner, { profileId: h.other })).journal).toEqual([])
+    expect((await readJournal(h.owner, { profileId: h.first, date: tomorrow })).journal).toEqual([])
+    expect((await readJournal(outsider.owner, { profileId: h.first })).journal).toEqual([])
     expect(await exportProfileData(h.owner, h.first, date, date)).toEqual(profileExport)
     const backup = await exportAccountData(h.owner)
     expect(backup.healthConsents).toEqual([
@@ -597,7 +1097,7 @@ describe.skipIf(!pg.socket)('Domaine workspace sur PostgreSQL isolé', () => {
     expect((await exportAccountData(outsider.owner)).journal).toEqual([])
 
     await runCommand(h.owner, { type: 'archiveProfile', profileId: h.first, archived: true })
-    expect((await view(h.owner)).journal).toEqual([])
+    expect((await readJournal()).journal).toEqual([])
     await expect(save()).rejects.toThrow('archivé')
     await runCommand(h.owner, withdraw)
     await runCommand(h.owner, withdraw)
@@ -613,10 +1113,10 @@ describe.skipIf(!pg.socket)('Domaine workspace sur PostgreSQL isolé', () => {
     expect((await view(h.owner)).profiles[0]?.healthJournal).toBe('disabled')
     await expect(save()).rejects.toThrow('Activez le journal')
     await runCommand(h.owner, enable)
-    expect((await view(h.owner)).journal).toEqual([])
+    expect((await readJournal()).journal).toEqual([])
     expect((await exportAccountData(h.owner)).healthConsents).toHaveLength(2)
     await runCommand(h.owner, { type: 'journal', entry: { ...entry, fatigue: 0 } })
-    expect((await view(h.owner)).journal).toEqual([expect.objectContaining({ fatigue: 0 })])
+    expect((await readJournal()).journal).toEqual([expect.objectContaining({ fatigue: 0 })])
     await removeProfile(h.owner, h.first, 'Profil A')
     const removed = await exportAccountData(h.owner)
     expect(removed.journal).toEqual([])
@@ -1504,7 +2004,12 @@ describe.skipIf(!pg.socket)('Domaine workspace sur PostgreSQL isolé', () => {
     expect(active).toMatchObject({ familyId: h.ingredient, version: 2, values: { kcal: '250' } })
     expect(active.id).not.toBe(h.ingredient)
     expect(revised.meals[0]).toMatchObject({ plan: h.lines('100'), actual: h.lines('70'), version: 2 })
-    expect(revised.journal.map((entry) => entry.weight).sort()).toEqual(['64', '66'])
+    expect(revised.journal).toEqual([])
+    expect(
+      (await getWorkspace(h.owner, { date, healthJournal: true })).journal
+        .map((entry) => entry.weight)
+        .sort(),
+    ).toEqual(['64', '66'])
     expect(revised.summary).not.toBeNull()
     expect([{ ...revised.summary, profileId: 'P1' }]).toEqual(before.summaries)
     expect(await exportProfileData(h.owner, h.first, date, date)).toEqual(before)
@@ -1524,7 +2029,7 @@ describe.skipIf(!pg.socket)('Domaine workspace sur PostgreSQL isolé', () => {
     )
     const exported = JSON.parse(strFromU8(zip['data.json']!))
     expect(exported).toMatchObject({
-      schemaVersion: 2,
+      schemaVersion: 3,
       foods: account.foods.map(({ created_at: _createdAt, ...row }) => ({
         ...row,
         created_at: expect.stringMatching(/Z$/),
