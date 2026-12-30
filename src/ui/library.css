@@ -1,3 +1,20 @@
+.workspace .meal-name [role='group'] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 4px;
+  margin-top: 4px;
+
+  & button.quiet {
+    min-height: 44px;
+    padding-inline: 8px;
+    font-size: 0.875rem;
+    color: var(--accent);
+  }
+  & button:enabled:hover {
+    background: var(--tint);
+  }
+}
+
 .workspace .lib-catalog {
   container-type: inline-size;
   --metrics: min(60%, 38rem);
@@ -64,7 +81,50 @@
     border-color: transparent;
     padding-left: 0;
   }
-  & .lib-editor > form {
+  & .lib-recipe > summary {
+    font-size: 1rem;
+    overflow-wrap: anywhere;
+  }
+  & .recipe-sheet {
+    display: grid;
+    gap: 22px 40px;
+    margin-block: 12px 20px;
+    overflow-wrap: anywhere;
+  }
+  & .recipe-sheet .w-prep {
+    margin-top: 8px;
+  }
+  & .recipe-sheet li {
+    padding-block: 9px;
+    border-bottom: 1px solid var(--line);
+  }
+  & .recipe-sheet strong {
+    color: var(--deep);
+    font-size: 1.075rem;
+  }
+  & .recipe-sheet .w-macros {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    background: var(--tint);
+    padding: 14px;
+  }
+  & .recipe-form .w-line > small[id] {
+    grid-column: 1 / -1;
+    color: var(--deep);
+    font-weight: 600;
+  }
+  & .recipe-method {
+    grid-column: 1 / -1;
+  }
+  & .recipe-method p {
+    margin-top: 6px;
+    white-space: pre-wrap;
+    max-width: 70ch;
+  }
+  & .lib-recipe > .w-row > details[open] {
+    flex-basis: 100%;
+  }
+  & .lib-editor > form,
+  & .lib-recipe > form {
     max-width: 52rem;
     margin-inline: auto;
     padding-block: 8px 24px;
@@ -206,6 +266,12 @@
   }
 }
 
+@container (min-width: 47rem) {
+  .workspace .recipe-sheet {
+    grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+  }
+}
+
 @container (min-width: 42rem) {
   .workspace .lib-catalog .lib-food-form {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -285,6 +351,9 @@
 
 @container (max-width: 22rem) {
   .workspace .lib-catalog {
+    & .recipe-sheet .w-macros {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
     & .lib-filters button[aria-pressed] {
       flex-direction: column;
       gap: 0;

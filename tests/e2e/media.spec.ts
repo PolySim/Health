@@ -95,7 +95,24 @@ test('la Bibliothèque cloisonne et normalise les photos, puis révoque et effac
     await recipeForm.getByLabel('Parts', { exact: true }).fill('2')
     await chooseOption(page, combobox(recipeForm, 'Ajouter un ingrédient'), 'Riz (cru)')
     await recipeForm.getByRole('button', { name: 'Créer la recette' }).click()
-    const recipe = await addPhoto(/^Recette photo fictive · 2 part/, 'recipe', 'Recette photo fictive')
+    const rootRecipe = await addPhoto(/^Recette photo fictive · 2 part/, 'recipe', 'Recette photo fictive')
+    await rootRecipe.card.getByRole('button', { name: 'Modifier la recette', exact: true }).click()
+    const revision = rootRecipe.card.getByRole('form', { name: 'Modifier la recette' })
+    await revision.getByLabel('Nom', { exact: true }).fill('Recette photo révisée')
+    await revision.getByRole('button', { name: 'Enregistrer les modifications', exact: true }).click()
+    const recipe = {
+      card: page.getByText('Recette photo révisée · 2 parts', { exact: true }).locator('..'),
+      url: rootRecipe.url,
+    }
+    const [reopened] = await Promise.all([
+      page.waitForResponse(
+        (response) =>
+          response.request().method() === 'GET' && new URL(response.url()).pathname === recipe.url,
+      ),
+      recipe.card.getByText('Photo', { exact: true }).click(),
+    ])
+    expect(reopened.status()).toBe(200)
+    await expect(recipe.card.getByRole('img', { name: 'Photo : Recette photo révisée' })).toBeVisible()
 
     const downloaded = await page.request.get(food.url)
     expect(downloaded.status()).toBe(200)

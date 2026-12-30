@@ -1,4 +1,14 @@
-import { chooseOption, combobox, expect, go, register, seedDemo, signIn, test } from './fixtures'
+import {
+  chooseOption,
+  combobox,
+  expect,
+  go,
+  register,
+  seedDemo,
+  selectProfile,
+  signIn,
+  test,
+} from './fixtures'
 
 const date = '2026-03-29' // dernier dimanche de mars, changement d'heure en Europe/Paris
 const agenda = 'Agenda du foyer'
@@ -78,6 +88,65 @@ test('Calendrier du foyer : navigation au clavier, filtres et copie par semaine,
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
     page.viewportSize()!.width,
   )
+})
+
+test('Aujourd’hui, Bilan et Calendrier comparent les apports consommés à la cible datée', async ({
+  page,
+  request,
+}) => {
+  await signIn(page, await register(page, request, 'Cible calendrier fictive'))
+  await seedDemo(page)
+  await selectProfile(page, 'Alex')
+  await page.getByLabel('Date active').fill('28/03/2024')
+  await go(page, 'Réglages')
+  await expect(page.getByLabel('Date active')).toHaveValue('28/03/2024')
+  await page.getByLabel('Énergie minimum', { exact: true }).fill('2700')
+  await page.getByLabel('Énergie maximum', { exact: true }).fill('3300')
+  await page.getByRole('button', { name: 'Enregistrer les objectifs' }).click()
+  await expect(page.getByRole('status')).toContainText('Objectifs et restrictions enregistrés.')
+
+  await go(page, 'Ajouter')
+  await chooseOption(page, combobox(page, 'Repas favori'), 'Dîner riz')
+  await page.getByLabel('Quantité de Riz', { exact: true }).fill('114')
+  await page.getByRole('button', { name: 'Enregistrer comme consommé' }).click()
+  const dinner = page.getByRole('article').filter({ hasText: 'Dîner riz' })
+  await expect(dinner.getByText('Consommé', { exact: true })).toBeVisible()
+  await go(page, 'Ajouter')
+  await chooseOption(page, combobox(page, 'Repas favori'), 'Dîner riz')
+  await page.getByLabel('Heure', { exact: true }).fill('12:00')
+  await page.getByRole('button', { name: 'Prévisualiser', exact: true }).click()
+  await page.getByRole('button', { name: 'Confirmer la planification', exact: true }).click()
+  await expect(dinner.getByText('Prévu', { exact: true })).toBeVisible()
+
+  // 114 g de riz + 150 g de poulet + 10 g d’huile = 669 kcal ; les 690 kcal prévues ne comptent pas.
+  const gap = /Encore 2\s031 kcal/
+  const energy = page
+    .getByTestId('daily-summary')
+    .getByRole('row')
+    .filter({
+      has: page.getByRole('rowheader', { name: /^Énergie/ }),
+    })
+  await expect(energy.getByRole('cell')).toHaveText(['669', gap])
+  await go(page, 'Bilan')
+  await expect(energy.getByRole('cell')).toHaveText(['669', gap])
+  await expect(
+    page
+      .getByRole('table', { name: 'Notes par journée' })
+      .getByRole('cell', { name: /Énergie : Encore 2\s031 kcal/ }),
+  ).toBeVisible()
+
+  await go(page, 'Calendrier')
+  const calendar = page.getByRole('region', { name: agenda })
+  await expect(combobox(calendar, 'Vue du calendrier')).toHaveText('Semaine')
+  const dateButton = calendar.getByRole('button', { name: 'Afficher le jeudi 28 mars 2024', exact: true })
+  await expect(dateButton).toHaveAccessibleDescription(/Énergie : Encore 2\s031 kcal/)
+  await chooseOption(page, combobox(calendar, 'Vue du calendrier'), 'Mois')
+  await expect(dateButton).toHaveAccessibleDescription(/Énergie : Encore 2\s031 kcal/)
+  await dateButton.click()
+  await expect(calendar.getByRole('heading', { name: 'Apports du jour · Alex', exact: true })).toBeVisible()
+  await expect(energy.getByRole('cell')).toHaveText(['669', gap])
+  await chooseOption(page, combobox(calendar, 'Type d’entrée'), 'Séances')
+  await expect(calendar.getByTestId('daily-summary')).toHaveCount(0)
 })
 
 test('Calendrier : favori récurrent par jours explicites, déplacement avec aperçu', async ({

@@ -30,8 +30,7 @@ test('T07 aliment – réviser puis archiver sans réécrire un dîner clôturé
     .filter({
       has: page.getByRole('rowheader', { name: /^Énergie/ }),
     })
-    .getByRole('cell')
-    .first()
+    .locator('[data-label="Consommé"]')
   await expect(energy).toHaveText('690')
 
   await go(page, 'Bibliothèque')

@@ -300,6 +300,8 @@ async function requireOpen(db: PoolClient, owner: string, profileId: string, dat
   if ((await dayAt(db, owner, profileId, date))?.closed) fail(dayClosed)
 }
 
+type RecipeDetail = Omit<Recipe, 'id' | 'superseded'>
+
 async function catalogFor(db: PoolClient, owner: string): Promise<Catalog> {
   // Le calcul des repas ne lit que les références privées, jamais l'édition CIQUAL active.
   const foods = (
@@ -309,13 +311,17 @@ async function catalogFor(db: PoolClient, owner: string): Promise<Catalog> {
       [owner],
     )
   ).map(({ detail, ...ref }) => ({ ...detail, ...ref }))
-  const recipes = (
-    await rows<{ id: string; detail: Omit<Recipe, 'id'> }>(
-      db,
-      'SELECT id,detail FROM public.cadence_recipes WHERE owner_id=$1 ORDER BY created_at,id',
-      [owner],
-    )
-  ).map(({ id, detail }) => ({ ...detail, id }))
+  const recipeRows = await rows<{ id: string; detail: RecipeDetail }>(
+    db,
+    'SELECT id,detail FROM public.cadence_recipes WHERE owner_id=$1 ORDER BY created_at,id',
+    [owner],
+  )
+  const replaced = new Set(recipeRows.map(({ detail }) => detail.previousId))
+  const recipes = recipeRows.map(({ id, detail }) => ({
+    ...detail,
+    id,
+    ...(replaced.has(id) && { superseded: true }),
+  }))
   return { foods, recipes }
 }
 
@@ -867,10 +873,21 @@ export async function getWorkspace(userId: string, view: View): Promise<Workspac
       FROM public.cadence_shopping WHERE owner_id=$1`,
           [userId],
         )
+    let calendarNutrition: Workspace['calendarNutrition']
     let summary: Summary | null = null
     let insights: Summary[] = []
     let analysis: Workspace['analysis'] = null
-    if (selected && !calendarMode) {
+    if (calendarMode && calendarKind !== 'training' && selected && ids.includes(selected.id)) {
+      const own = meals.filter((meal) => meal.profileId === selected.id)
+      const mealDates = new Set(own.map((meal) => meal.date))
+      const days = await summariesFor(db, userId, selected.id, from, to, own, catalog, date)
+      calendarNutrition = {
+        profileId: selected.id,
+        days: days.filter(
+          (day) => day.date === date || day.closed || day.water !== null || mealDates.has(day.date),
+        ),
+      }
+    } else if (selected && !calendarMode) {
       const weekFrom = shiftDate(date, -6) ?? '0001-01-01'
       const previousFrom = shiftDate(date, -13)
       const previousTo = shiftDate(date, -7)
@@ -930,6 +947,7 @@ export async function getWorkspace(userId: string, view: View): Promise<Workspac
       analysis,
       leftovers,
       ...(calendarSeries && { calendarSeries }),
+      ...(calendarNutrition && { calendarNutrition }),
       ...(details && { trainingDetails: details }),
       shopping: calendarMode ? [] : buildShopping(meals, catalog, states, original),
       ...(flags?.ciqual_available && { ciqualAvailable: true }),
@@ -2253,17 +2271,26 @@ export async function runCommand(userId: string, command: Command): Promise<Feed
       case 'copyCiqual':
         return copyCiqual(db, userId, cmd.catalogId)
       case 'recipe': {
-        if (cmd.recipe.lines.some((item) => item.kind !== 'food'))
+        const { recipe, previousId } = cmd
+        if (recipe.lines.some((item) => item.kind !== 'food'))
           fail('Une recette ne peut contenir que des aliments.')
+        // Vérifier la dernière version sous le verrou foyer, avant tout INSERT.
         const catalog = await catalogFor(db, userId)
-        requireAvailableComposition(cmd.recipe.lines, inactiveCompositionRefs(catalog.foods, catalog.recipes))
-        portionTotal(cmd.recipe.lines, catalog)
+        const prior = previousId ? catalog.recipes.find(({ id }) => id === previousId) : undefined
+        if (previousId && (!prior || prior.superseded))
+          fail('Recette introuvable ou déjà modifiée. Rechargez la bibliothèque.')
+        requireAvailableComposition(recipe.lines, inactiveCompositionRefs(catalog.foods, catalog.recipes))
+        portionTotal(recipe.lines, catalog)
+        // L’API photo adresse la fiche racine, pas la version ni l’identifiant du média.
+        const detail: RecipeDetail = prior
+          ? { ...recipe, previousId: prior.id, photoId: prior.photoId ?? prior.id }
+          : recipe
         await db.query('INSERT INTO public.cadence_recipes (owner_id,id,detail) VALUES ($1,$2,$3::jsonb)', [
           userId,
           randomUUID(),
-          json(cmd.recipe),
+          json(detail),
         ])
-        return ok('Recette créée.')
+        return ok(prior ? 'Nouvelle version de la recette enregistrée.' : 'Recette créée.')
       }
       case 'favorite': {
         const catalog = await catalogFor(db, userId)

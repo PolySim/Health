@@ -56,6 +56,7 @@ function parse(path: string, search: string): { page: string; view: View; retire
     if (profiles.length || params.get('profils') === 'aucun') view.profileIds = profiles
   } else {
     if (
+      page !== 'insights' &&
       civilDate(from) &&
       civilDate(to) &&
       to >= from &&
@@ -109,19 +110,20 @@ export function App() {
     queryKey: ['workspace', user?.id, view],
     enabled: Boolean(user),
     gcTime: 0,
-    placeholderData: (previous, query) =>
-      previous && query?.queryKey[1] === user?.id
-        ? {
-            ...previous,
-            meals: [],
-            training: [],
-            journal: [],
-            siiObservations: [],
-            shopping: [],
-            insights: [],
-            summary: null,
-          }
-        : undefined,
+    placeholderData: (previous, query) => {
+      if (!previous || query?.queryKey[1] !== user?.id) return undefined
+      const { calendarNutrition: _calendarNutrition, ...placeholder } = previous
+      return {
+        ...placeholder,
+        meals: [],
+        training: [],
+        journal: [],
+        siiObservations: [],
+        shopping: [],
+        insights: [],
+        summary: null,
+      }
+    },
     queryFn: async () => {
       const result = await readWorkspace({ data: view })
       if (!result.ok) throw new Error(result.message)

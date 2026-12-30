@@ -138,13 +138,19 @@ export const foldFoodSearch = (text: string) =>
     .replaceAll('æ', 'ae')
     .replace(/[^a-z0-9]+/g, ' ')
     .trim()
-export type Recipe = {
-  id: string
+export type RecipeFields = {
   name: string
   servings: string
   yieldG?: string
   instructions: string
   lines: Line[]
+}
+export type Recipe = RecipeFields & {
+  id: string
+  // Référence de la fiche racine pour l’API photo ; à défaut, utiliser id.
+  photoId?: string
+  previousId?: string
+  superseded?: boolean
 }
 export type Line = { kind: 'food' | 'recipe'; ref: string; quantity: string; unit: 'g' | 'ml' | 'part' }
 export const lineRef = ({ kind, ref }: Pick<Line, 'kind' | 'ref'>) => `${kind}:${ref}`
@@ -152,7 +158,8 @@ export const lineRef = ({ kind, ref }: Pick<Line, 'kind' | 'ref'>) => `${kind}:$
 export function inactiveCompositionRefs(foods: FoodVersion[], recipes: Recipe[]) {
   const inactive = new Set(foods.filter((f) => f.status !== 'active').map((f) => `food:${f.id}`))
   for (const recipe of recipes)
-    if (recipe.lines.some((line) => inactive.has(lineRef(line)))) inactive.add(`recipe:${recipe.id}`)
+    if (recipe.superseded || recipe.lines.some((line) => inactive.has(lineRef(line))))
+      inactive.add(`recipe:${recipe.id}`)
   return inactive
 }
 export type LeftoverBatch = {
@@ -340,6 +347,8 @@ export type Workspace = {
   demoAvailable: boolean
   ciqualAvailable?: boolean
   calendarSeries?: string[]
+  /** Bilans datés du seul profil actif, s’il est affiché avec les repas. */
+  calendarNutrition?: { profileId: string; days: Summary[] }
   trainingDetails?: {
     profileId: string
     date: string
@@ -424,7 +433,7 @@ export type Command =
   | { type: 'reviseFood'; id: string; expectedVersion: number; food: FoodFields }
   | { type: 'archiveFood'; id: string; expectedVersion: number }
   | { type: 'copyCiqual'; catalogId: string }
-  | { type: 'recipe'; recipe: Omit<Recipe, 'id'> }
+  | { type: 'recipe'; recipe: RecipeFields; previousId?: string }
   | { type: 'favorite'; favorite: Omit<Favorite, 'id'> }
   | { type: 'preview'; draft: PlanDraft }
   | { type: 'plan'; draft: PlanDraft; key: string; consumed?: true }

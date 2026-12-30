@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { type Bounds, type Food, type Line, type Recipe, type Total } from '../src/contracts'
-import { assistedTargets, calculate, expand, score, trend } from '../src/nutrition'
+import { type Bounds, type Food, type Line, type Recipe, type Summary, type Total } from '../src/contracts'
+import { assistedTargets, calculate, expand, score, targetGap, trend } from '../src/nutrition'
 
 function food(id: string, values: Food['values'], unit: Food['unit'] = 'g'): Food {
   return { id, name: id, aisle: 'Test', state: 'cru', unit, values, allergens: [] }
@@ -128,6 +128,78 @@ describe('nutrition des portions', () => {
     expect(calculate(actualB, foods, []).values.protein).toBe('18.6')
     expect(calculate(planB, foods, []).values.protein).toBe('20')
     expect(planB[0]?.quantity).toBe('80')
+  })
+})
+
+describe('écart entre le consommé et la cible du jour', () => {
+  const empty: Total = { values: {}, incomplete: [] }
+  const day = (recorded: Total, overrides: Partial<Summary> = {}): Summary => ({
+    date: '2026-03-28',
+    planned: { values: { kcal: '3300' }, incomplete: [] },
+    remaining: { values: { kcal: '2400' }, incomplete: [] },
+    projected: { values: { kcal: '3069' }, incomplete: [] },
+    actual: recorded,
+    water: null,
+    closed: false,
+    score: null,
+    coverage: 0,
+    targets: { ...targets, kcal: { low: '2700', high: '3300' } },
+    ...overrides,
+  })
+
+  it.each([
+    ['669', { kind: 'below', amount: '2031' }],
+    ['2700', { kind: 'met' }],
+    ['3300', { kind: 'met' }],
+    ['3300.01', { kind: 'above', amount: '0.01' }],
+  ])('compare %s kcal à la fourchette, pas au prévu ni à la projection', (kcal, expected) => {
+    expect(targetGap(day({ values: { kcal }, incomplete: [] }), 'kcal')).toEqual(expected)
+  })
+
+  it.each([
+    ['82.25', { kind: 'limit', amount: '7.75' }],
+    ['90', { kind: 'limit', amount: '0' }],
+    ['92.25', { kind: 'above', amount: '2.25' }],
+  ])('distingue la marge au plafond, le plafond atteint et le dépassement (%s g)', (fat, expected) => {
+    expect(targetGap(day({ values: { fat }, incomplete: [] }), 'fat')).toEqual(expected)
+  })
+
+  it('ne reprend pas la tolérance de la note autour d’une cible ponctuelle', () => {
+    expect(
+      targetGap(
+        day(
+          { values: { protein: '99.9' }, incomplete: [] },
+          {
+            targets: { protein: { low: '100', high: '100' } },
+          },
+        ),
+        'protein',
+      ),
+    ).toEqual({ kind: 'below', amount: '0.1' })
+  })
+
+  it('distingue apport absent, sous-total partiel, zéro mesuré et absence de cible', () => {
+    expect(targetGap(day(empty), 'kcal')).toEqual({ kind: 'missing' })
+    expect(targetGap(day({ values: {}, incomplete: ['kcal'] }), 'kcal')).toEqual({ kind: 'missing' })
+    expect(targetGap(day({ values: { kcal: '669' }, incomplete: ['kcal'] }), 'kcal')).toEqual({
+      kind: 'partial',
+    })
+    expect(targetGap(day({ values: { kcal: '0' }, incomplete: [] }), 'kcal')).toEqual({
+      kind: 'below',
+      amount: '2700',
+    })
+    expect(targetGap(day(actual, { targets: {} }), 'kcal')).toEqual({ kind: 'unset' })
+  })
+
+  it('ne prend en compte que l’eau enregistrée, y compris un zéro explicite', () => {
+    const withFoodWater = { ...actual, incomplete: ['water' as const] }
+    expect(targetGap(day(withFoodWater), 'water')).toEqual({ kind: 'missing' })
+    expect(targetGap(day(withFoodWater, { water: '0' }), 'water')).toEqual({ kind: 'below', amount: '2000' })
+    expect(targetGap(day(withFoodWater, { water: '1750' }), 'water')).toEqual({
+      kind: 'below',
+      amount: '250',
+    })
+    expect(targetGap(day(withFoodWater, { water: '2000' }), 'water')).toEqual({ kind: 'met' })
   })
 })
 

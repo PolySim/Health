@@ -31,7 +31,7 @@ import {
   type Workspace,
   type View,
 } from '../contracts'
-import { projectionWithPortion } from '../nutrition'
+import { projectionWithPortion, targetGap, type TargetGap } from '../nutrition'
 import {
   amount,
   composition,
@@ -56,37 +56,59 @@ type Context = {
   run: Run
   navigate: (page: string, changes?: Partial<View>) => void
 }
-function Totals({ summary: s }: { summary: Summary }) {
+
+function gapText(gap: TargetGap, n: Nutrient) {
+  switch (gap.kind) {
+    case 'missing':
+      return 'Apport inconnu'
+    case 'partial':
+      return 'Apport partiel'
+    case 'unset':
+      return 'Sans cible'
+    case 'met':
+      return 'Dans la cible'
+  }
+  const digits = n === 'kcal' ? 0 : 1
+  const rounded = fmt(gap.amount, digits)
+  const value = rounded === '0' && gap.amount !== '0' ? (digits ? 'moins de 0,1' : 'moins de 1') : rounded
+  const quantity = `${value} ${unit(n)}`
+  if (gap.kind === 'below') return `Encore ${quantity}`
+  if (gap.kind === 'above') return `Dépassement de ${quantity}`
+  return gap.amount === '0' ? 'Plafond atteint' : `Marge de ${quantity}`
+}
+
+function Totals({ summary: s, name }: { summary: Summary; name?: string }) {
   return (
     <section className="daily-totals" data-testid="daily-summary">
       <h2 id="apports" tabIndex={-1}>
-        Apports du jour
+        Apports du jour{name && ` · ${name}`}
       </h2>
       <table aria-labelledby="apports" className="daily-ledger">
         <thead>
           <tr>
             <th scope="col">Apport</th>
-            <th scope="col">Prévu</th>
             <th scope="col">Consommé</th>
-            <th scope="col">Prévu restant</th>
-            <th scope="col">Projection</th>
+            <th scope="col">Écart à la cible</th>
           </tr>
         </thead>
         <tbody>
           {nutrients
-            .filter((n) => n !== 'water')
+            .filter((n) => n !== 'water' || s.water !== null || s.targets.water)
             .map((n) => {
               const target = s.targets[n]
+              const gap = targetGap(s, n)
               return (
                 <tr key={n}>
                   <th scope="row">
                     {labels[n]} <span>({unit(n)})</span>
                     {target && <small>Cible : {targetText(n, target)}</small>}
                   </th>
-                  <td data-label="Prévu">{amount(s.planned, n)}</td>
-                  <td data-label="Consommé">{amount(s.actual, n)}</td>
-                  <td data-label="Prévu restant">{amount(s.remaining, n)}</td>
-                  <td data-label="Projection">{amount(s.projected, n)}</td>
+                  <td data-label="Consommé">
+                    {n === 'water' ? fmt(s.water) : s.actual.values[n] == null ? '—' : amount(s.actual, n)}
+                  </td>
+                  <td data-label="Écart à la cible" data-gap={gap.kind}>
+                    {gapText(gap, n)}
+                  </td>
                 </tr>
               )
             })}
@@ -905,7 +927,34 @@ function FavoriteSeries({ data, view: { date }, profile, run }: Context) {
   )
 }
 
+function calendarPreview(day: Summary) {
+  const recorded = nutrients.filter((key) =>
+    key === 'water' ? day.water !== null : day.actual.values[key] != null,
+  )
+  const ranked = recorded.map((n) => ({ n, gap: targetGap(day, n) }))
+  const first =
+    ranked.find(({ gap }) => gap.kind === 'below' || gap.kind === 'above') ??
+    ranked.find(({ gap }) => gap.kind === 'met' || gap.kind === 'limit') ??
+    ranked.find(({ gap }) => gap.kind === 'partial') ??
+    ranked[0]
+  if (!first) return
+  const { n, gap } = first
+  const value = n === 'water' ? fmt(day.water) : amount(day.actual, n)
+  const text = gap.kind === 'unset' ? `${value} ${unit(n)}` : gapText(gap, n)
+  const compact = {
+    below: 'Bas',
+    above: 'Haut',
+    met: 'OK',
+    limit: 'OK',
+    partial: 'Partiel',
+    missing: '?',
+    unset: 'Saisi',
+  }[gap.kind]
+  return { text: `${labels[n]} : ${text}`, compact: n === 'kcal' ? compact : labels[n] }
+}
+
 type AgendaDays = {
+  previews: Map<string, NonNullable<ReturnType<typeof calendarPreview>>>
   days: string[]
   byDay: Map<string, AgendaEntry[]>
   showDay: (date: string) => void
@@ -931,13 +980,14 @@ function dateKeys(e: KeyboardEvent<HTMLButtonElement>, vertical: boolean) {
   }
 }
 
-function AgendaMonth({ days, byDay, active, showDay }: AgendaDays & { active: string }) {
+function AgendaMonth({ days, byDay, active, showDay, previews }: AgendaDays & { active: string }) {
   return (
     <div className="ag-grid ag-month">
       {calendarWeekLabels.map((name) => (
         <span key={name}>{name.slice(0, 3)}</span>
       ))}
       {days.map((date, i) => {
+        const preview = previews.get(date)
         const events = byDay.get(date) ?? []
         return (
           <button
@@ -946,11 +996,16 @@ function AgendaMonth({ days, byDay, active, showDay }: AgendaDays & { active: st
             className="ag-date"
             style={i === 0 ? { gridColumnStart: civilWeekday(date) } : undefined}
             aria-label={`Afficher le ${fullDate(date)}`}
-            aria-description={
+            aria-description={[
               events.length
                 ? events.map((entry) => `${entry.time} ${entry.name}`).join(', ')
-                : 'Aucune entrée'
-            }
+                : preview
+                  ? undefined
+                  : 'Aucune entrée',
+              preview?.text,
+            ]
+              .filter(Boolean)
+              .join('. ')}
             aria-current={date === active ? 'date' : undefined}
             onKeyDown={(e) => dateKeys(e, false)}
             onClick={() => showDay(date)}
@@ -963,6 +1018,12 @@ function AgendaMonth({ days, byDay, active, showDay }: AgendaDays & { active: st
             ))}
             {events.length > 2 && <span>+ {events.length - 2}</span>}
             {!!events.length && <small>{events.length}</small>}
+            {preview && (
+              <b className="ag-gap" title={preview.text}>
+                <span>{preview.text}</span>
+                <small>{preview.compact}</small>
+              </b>
+            )}
           </button>
         )
       })}
@@ -972,6 +1033,7 @@ function AgendaMonth({ days, byDay, active, showDay }: AgendaDays & { active: st
 
 const dayParts = ['Matin', 'Midi et après-midi', 'Soir']
 function AgendaBoard({
+  previews,
   days,
   byDay,
   people,
@@ -1045,11 +1107,13 @@ function AgendaBoard({
                   className="ag-date"
                   aria-current={view.date === date ? 'date' : undefined}
                   aria-label={source ? `Déplacer au ${label}` : `Afficher le ${label}`}
+                  aria-description={previews.get(date)?.text}
                   onClick={() => (source ? pick(date) : showDay(date))}
                   onKeyDown={(e) => dateKeys(e, true)}
                 >
                   <time dateTime={date}>{Number(date.slice(8))}</time>
                   <span>{calendarWeekLabels[civilWeekday(date) - 1]}</span>
+                  {previews.has(date) && <b className="ag-gap">{previews.get(date)?.text}</b>}
                 </button>
                 <button
                   type="button"
@@ -1062,7 +1126,7 @@ function AgendaBoard({
                 </button>
               </>
             )}
-            {!week && !events.length && <p>Aucune entrée.</p>}
+            {!week && !events.length && !previews.has(date) && <p>Aucune entrée.</p>}
             {groups.map((group, i) => (
               <div className="ag-slot" key={dayParts[i]}>
                 {group.map((entry) => {
@@ -1191,6 +1255,18 @@ export function Calendar(context: Context) {
     focusPeriod.current = true
     navigate('calendar', { date, calendarMode: 'day' })
   }
+  const nutrition =
+    visibleIds.has(profile.id) &&
+    view.calendarKind !== 'training' &&
+    data.calendarNutrition?.profileId === profile.id
+      ? data.calendarNutrition.days.filter((day) => day.date >= range.from && day.date <= range.to)
+      : []
+  const detail = mode === 'day' ? nutrition.find((day) => day.date === view.date) : undefined
+  const previews: AgendaDays['previews'] = new Map()
+  for (const day of nutrition) {
+    const preview = calendarPreview(day)
+    if (preview) previews.set(day.date, preview)
+  }
   const boardKey = JSON.stringify([view.date, mode, view.calendarKind, view.profileIds, profile.id])
   const period =
     mode === 'month'
@@ -1257,20 +1333,33 @@ export function Calendar(context: Context) {
           <Plus aria-hidden="true" /> Ajouter un repas
         </button>
       </div>
+      {mode !== 'day' && previews.size > 0 && (
+        <p className="ag-nutrition">
+          Apports de <strong>{profile.name}</strong> · Écart à la cible
+        </p>
+      )}
       {!visible.length ? (
         <p>Sélectionnez un profil à afficher.</p>
       ) : mode === 'month' ? (
-        <AgendaMonth days={days} byDay={byDay} active={view.date} showDay={showDay} />
+        <AgendaMonth previews={previews} days={days} byDay={byDay} active={view.date} showDay={showDay} />
       ) : (
         <AgendaBoard
           key={boardKey}
           {...context}
+          previews={previews}
           days={days}
           byDay={byDay}
           people={people}
           showDay={showDay}
         />
       )}
+      {detail &&
+        (previews.has(detail.date) ||
+          entries.some((entry) => entry.kind === 'meal' && entry.profileId === profile.id)) && (
+          <div className="daily-sheet ag-nutrition-detail">
+            <Totals summary={detail} name={profile.name} />
+          </div>
+        )}
       {!!copyable.length && (
         <CopyAgenda
           key={`copy:${boardKey}`}
@@ -1460,6 +1549,26 @@ function SuggestionReview({
   )
 }
 
+function DailyGaps({ day }: { day: Summary }) {
+  const gaps = nutrients.map((n) => ({ n, gap: targetGap(day, n) })).filter(({ gap }) => gap.kind !== 'unset')
+  if (!gaps.length) return 'Sans cible'
+  if (gaps.every(({ gap }) => gap.kind === 'missing')) return 'Apports inconnus'
+  const rows = gaps
+    .sort((a, b) => Number(a.gap.kind === 'missing') - Number(b.gap.kind === 'missing'))
+    .map(({ n, gap }) => (
+      <span key={n} data-gap={gap.kind}>
+        {labels[n]} : {gapText(gap, n)}
+      </span>
+    ))
+  if (rows.length === 1) return rows[0]
+  return (
+    <details className="daily-gaps">
+      <summary>{rows[0]}</summary>
+      {rows.slice(1)}
+    </details>
+  )
+}
+
 export function Insights({ data, navigate, profile, view, run }: Context) {
   const { summary, analysis } = data
   // Les données de transition réutilisent le catalogue mais n’ont pas de bilan courant.
@@ -1467,6 +1576,8 @@ export function Insights({ data, navigate, profile, view, run }: Context) {
     return null
   const { current, previous, suggestions } = analysis
   const byDate = new Map(current.days.map((day) => [day.date, day]))
+  const totals = new Map(data.insights.map((day) => [day.date, day]))
+  totals.set(summary.date, summary)
   return (
     <div className="w-split daily-sheet">
       <section className="w-stack daily-report">
@@ -1497,7 +1608,7 @@ export function Insights({ data, navigate, profile, view, run }: Context) {
             <tr>
               <th scope="col">Journée</th>
               <th scope="col">Note</th>
-              <th scope="col">Couverture</th>
+              <th scope="col">Écarts à la cible</th>
             </tr>
           </thead>
           <tbody>
@@ -1505,6 +1616,7 @@ export function Insights({ data, navigate, profile, view, run }: Context) {
               .filter((date) => date <= current.to)
               .map((date) => {
                 const day = byDate.get(date)
+                const recorded = totals.get(date)
                 return (
                   <tr key={date}>
                     <th scope="row">
@@ -1521,18 +1633,7 @@ export function Insights({ data, navigate, profile, view, run }: Context) {
                         ? 'Non renseignée'
                         : (day.score ?? (day.closed ? 'Données insuffisantes' : 'Non clôturée'))}
                     </td>
-                    <td>
-                      {day ? (
-                        <span className="daily-coverage">
-                          <span aria-hidden="true">
-                            <span style={{ width: `${day.coverage}%` }} />
-                          </span>
-                          {fmt(String(day.coverage), 1)} %
-                        </span>
-                      ) : (
-                        '—'
-                      )}
-                    </td>
+                    <td>{day && recorded ? <DailyGaps day={recorded} /> : '—'}</td>
                   </tr>
                 )
               })}
@@ -1551,6 +1652,7 @@ export function Insights({ data, navigate, profile, view, run }: Context) {
             <h2 id="portions" tabIndex={-1}>
               Suggestions de portions
             </h2>
+            <p>Simulation avec les repas prévus non encore consommés.</p>
             {suggestions.kind === 'available' ? (
               suggestions.items.map((item) => (
                 <SuggestionReview

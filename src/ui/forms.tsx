@@ -17,14 +17,13 @@ import {
   type FoodVersion,
   type Profile,
   type Workspace,
-  type Line,
   type Values,
 } from '../contracts'
 import { findCiqual } from '../functions'
 import { composition, decimal, fmt, labels, list, numeric, pretty, submit, unit, type Run } from './common'
 import { portionGrams, practicalPortion } from '../food-portions'
 import { LibraryPhoto } from './library-media'
-import { clean, Lines } from './meals'
+import { RecipeCard, RecipeForm } from './recipes'
 import { AssistedTargets } from './targets'
 import { SiiJournalSettings } from './sii-journal'
 
@@ -749,7 +748,6 @@ function FoodCard({ food, run }: { food: FoodVersion; run: Run }) {
 
 export function Library({ data, run }: { data: Workspace; run: Run }) {
   const [search, setSearch] = useState('')
-  const [lines, setLines] = useState<Line[]>([])
   const [category, setCategory] = useState('Tout')
   const [view, setView] = useState<'library' | 'compare' | 'ciqual'>('library')
   const compareButton = useRef<HTMLButtonElement>(null)
@@ -771,7 +769,7 @@ export function Library({ data, run }: { data: Workspace; run: Run }) {
   const archived = data.foods.filter((f) => f.status === 'archived' && matchesFood(f))
   if (knownBarcode) foods.sort((a, b) => Number(b.barcode === barcode) - Number(a.barcode === barcode))
   const inactive = inactiveCompositionRefs(data.foods, data.recipes)
-  const recipes = data.recipes.filter((r) => matches(r.name))
+  const recipes = data.recipes.filter((r) => !r.superseded && matches(r.name))
   const favorites = data.favorites.filter((f) => matches(f.name))
   const counts = {
     Aliments: foods.length + archived.length,
@@ -827,50 +825,7 @@ export function Library({ data, run }: { data: Workspace; run: Run }) {
                 <X aria-hidden="true" />
                 Nouvelle recette
               </summary>
-              <form
-                className="w-stack"
-                onSubmit={submit((get, form) => {
-                  run(
-                    {
-                      type: 'recipe',
-                      recipe: {
-                        name: get('name'),
-                        servings: decimal(get('servings')),
-                        instructions: get('instructions'),
-                        lines: clean(lines),
-                        ...(get('yield') ? { yieldG: decimal(get('yield')) } : {}),
-                      },
-                    },
-                    () => {
-                      form.reset()
-                      setLines([])
-                    },
-                  )
-                })}
-              >
-                <label>
-                  Nom
-                  <input required name="name" />
-                </label>
-                <div className="w-fields">
-                  <label>
-                    Parts
-                    <input {...numeric} required name="servings" />
-                  </label>
-                  <label>
-                    Poids final (g)
-                    <input {...numeric} name="yield" />
-                  </label>
-                </div>
-                <Lines data={data} lines={lines} change={setLines} foodOnly />
-                <label>
-                  Préparation
-                  <textarea name="instructions" />
-                </label>
-                <button className="primary" disabled={!lines.length}>
-                  Créer la recette
-                </button>
-              </form>
+              <RecipeForm data={data} run={run} />
             </details>
           </div>
           <div className="lib-links">
@@ -957,20 +912,14 @@ export function Library({ data, run }: { data: Workspace; run: Run }) {
           {show('Recettes') && !!recipes.length && <h2>Recettes</h2>}
           {show('Recettes') &&
             recipes.map((r) => (
-              <details key={r.id}>
-                <summary>
-                  {r.name} · {r.servings} part{Number(r.servings) > 1 ? 's' : ''}
-                </summary>
-                <p>{composition(data, r.lines)}</p>
-                {inactive.has(`recipe:${r.id}`) && (
-                  <p>
-                    Ingrédients retirés : créez une recette avec les fiches actives pour l’ajouter à un
-                    nouveau repas.
-                  </p>
-                )}
-                <p>{r.instructions}</p>
-                <LibraryPhoto kind="recipe" id={r.id} name={r.name} />
-              </details>
+              <RecipeCard
+                key={r.photoId ?? r.id}
+                recipe={r}
+                data={data}
+                run={run}
+                inactive={inactive.has(`recipe:${r.id}`)}
+                fallback={() => searchField.current?.focus()}
+              />
             ))}
           {show('Aliments') && !!foods.length && <FoodHeading title="Aliments" />}
           {show('Aliments') &&

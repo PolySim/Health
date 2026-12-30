@@ -38,6 +38,8 @@ test('Bilan : revue accessible et confirmation de la portion pour le seul profil
   await go(page, 'Bilan')
   const days = page.getByRole('table', { name: 'Notes par journée' })
   await expect(days.getByRole('row')).toHaveCount(8)
+  await expect(days.getByRole('columnheader', { name: 'Écarts à la cible' })).toBeVisible()
+  await expect(days.getByRole('cell', { name: 'Apports inconnus' })).toHaveCount(1)
   await expect(days.getByText('Non renseignée')).toHaveCount(6)
   await expect(
     page.getByRole('table', { name: 'Tendances sur 7 jours' }).getByText('Données insuffisantes'),
@@ -57,18 +59,18 @@ test('Bilan : revue accessible et confirmation de la portion pour le seul profil
   await expect(effect.getByText('780 kcal', { exact: true })).toBeVisible()
   await expect(
     page.getByTestId('daily-summary').getByRole('row').filter({ hasText: 'Énergie' }).getByRole('cell'),
-  ).toHaveText(['690', '—', '690', '690'])
+  ).toHaveText(['—', 'Apport inconnu'])
   expect(
     await page.locator('.workspace').evaluate((node) => node.scrollWidth - node.clientWidth),
   ).toBeLessThanOrEqual(1)
   await page.getByRole('button', { name: 'Confirmer pour Alex' }).click()
   await expect(
     page.getByTestId('daily-summary').getByRole('row').filter({ hasText: 'Énergie' }).getByRole('cell'),
-  ).toHaveText(['780', '—', '780', '780'])
+  ).toHaveText(['—', 'Apport inconnu'])
   await chooseOption(page, activeProfile(page), 'Camille')
   await expect(page.getByRole('heading', { name: 'Adéquation aux objectifs de Camille' })).toBeVisible()
   await expect(
     page.getByTestId('daily-summary').getByRole('row').filter({ hasText: 'Énergie' }).getByRole('cell'),
-  ).toHaveText(['538', '—', '538', '538'])
+  ).toHaveText(['—', 'Sans cible'])
   await expect(page.getByText(/^Vérifier :/)).toHaveCount(0)
 })

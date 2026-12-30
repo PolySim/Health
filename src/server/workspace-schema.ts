@@ -355,7 +355,7 @@ export const commandSchema = z
     z.strictObject({ type: z.literal('reviseFood'), id: workspaceIdSchema, expectedVersion: version, food }),
     z.strictObject({ type: z.literal('archiveFood'), id: workspaceIdSchema, expectedVersion: version }),
     z.strictObject({ type: z.literal('copyCiqual'), catalogId: ciqualId }),
-    z.strictObject({ type: z.literal('recipe'), recipe }),
+    z.strictObject({ type: z.literal('recipe'), recipe, previousId: workspaceIdSchema.optional() }),
     z.strictObject({ type: z.literal('favorite'), favorite }),
     z.strictObject({ type: z.literal('preview'), draft }),
     z.strictObject({ type: z.literal('plan'), draft, key: planKey, consumed: z.literal(true).optional() }),

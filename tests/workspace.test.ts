@@ -2133,6 +2133,76 @@ describe.skipIf(!pg.socket)('Domaine workspace sur PostgreSQL isolé', () => {
     }
   })
 
+  it('Révision de recette : versions et photo racine, sans réécriture des repas', async () => {
+    const h = await household('recipe-revisions')
+    const original = {
+      name: 'Recette fictive',
+      servings: '2',
+      yieldG: '400',
+      instructions: 'V1',
+      lines: h.lines('200'),
+    }
+    await runCommand(h.owner, { type: 'recipe', recipe: original })
+    const [root] = (await view(h.owner)).recipes
+    expect(root).toEqual({ id: expect.any(String), ...original })
+    const part = (ref: string): Line[] => [{ kind: 'recipe', ref, unit: 'part', quantity: '1' }]
+    const portion = (ref: string) => [{ profileId: h.first, lines: part(ref) }]
+    await confirm(h.owner, draftFor(portion(root!.id)), 'recipe-eaten')
+    const eaten = await mealFor(h.owner, h.first)
+    await runCommand(h.owner, {
+      type: 'actual',
+      id: eaten.id,
+      version: eaten.version,
+      status: 'done',
+      lines: eaten.plan,
+    })
+    await confirm(h.owner, draftFor(portion(root!.id), { time: '20:00' }), 'recipe-planned')
+    const before = await view(h.owner)
+    expect(before.meals).toHaveLength(2)
+    expect(before.summary).toMatchObject({
+      actual: { values: { kcal: '100' } },
+      remaining: { values: { kcal: '100' } },
+    })
+
+    const second = { ...original, name: 'Recette corrigée', servings: '4', instructions: 'V2' }
+    await runCommand(h.owner, { type: 'recipe', previousId: root!.id, recipe: second })
+    const v2 = (await view(h.owner)).recipes.find((r) => r.id !== root!.id)!
+    expect(v2).toEqual({ id: expect.any(String), ...second, previousId: root!.id, photoId: root!.id })
+    const third = { ...second, instructions: 'V3', lines: h.lines('600') }
+    await runCommand(h.owner, { type: 'recipe', previousId: v2.id, recipe: third })
+    const after = await view(h.owner)
+    expect(after.recipes).toHaveLength(3)
+    const v3 = after.recipes.find((r) => r.id !== root!.id && r.id !== v2.id)!
+    expect(after.recipes.find((r) => r.id === root!.id)).toEqual({ ...root, superseded: true })
+    expect(after.recipes.find((r) => r.id === v2.id)).toEqual({ ...v2, superseded: true })
+    expect(v3).toEqual({ id: expect.any(String), ...third, previousId: v2.id, photoId: root!.id })
+    expect(after.meals).toEqual(before.meals)
+    expect(after.summary).toEqual(before.summary)
+
+    const next = (ref: string) => draftFor(portion(ref), { date: tomorrow })
+    await expect(confirm(h.owner, next(root!.id), 'recipe-old')).rejects.toThrow(inactiveFood)
+    await confirm(h.owner, next(v3.id), 'recipe-current')
+    const future = await getWorkspace(h.owner, { date: tomorrow, profileId: h.first })
+    expect(future.meals).toMatchObject([{ plan: part(v3.id) }])
+    expect(future.summary?.remaining.values.kcal).toBe('150')
+  })
+
+  it('Révision de recette : refuse une version périmée ou inconnue sans créer de branche', async () => {
+    const h = await household('recipe-stale')
+    const recipe = { name: 'Recette fictive', servings: '1', instructions: '', lines: h.lines('100') }
+    await runCommand(h.owner, { type: 'recipe', recipe })
+    const [root] = (await view(h.owner)).recipes
+    await runCommand(h.owner, { type: 'recipe', previousId: root!.id, recipe: { ...recipe, servings: '2' } })
+    const before = (await view(h.owner)).recipes
+    expect(before).toHaveLength(2)
+    for (const previousId of [root!.id, randomUUID()]) {
+      await expect(
+        runCommand(h.owner, { type: 'recipe', previousId, recipe: { ...recipe, servings: '3' } }),
+      ).rejects.toThrow('Recette introuvable ou déjà modifiée. Rechargez la bibliothèque.')
+    }
+    expect((await view(h.owner)).recipes).toEqual(before)
+  })
+
   it('Anciennes fiches : pas de composition libre, copie explicite et réservations intactes', async () => {
     const h = await household('food-snapshots', true)
     await runCommand(h.owner, { type: 'food', food: { ...food, name: 'Autre aliment fictif' } })

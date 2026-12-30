@@ -144,6 +144,31 @@ function observation(n: Nutrient, total: Total, water: string | null): Decimal |
   return raw == null ? undefined : decimal(raw, 'Apport observé')
 }
 
+export type TargetGap =
+  { kind: 'missing' | 'partial' | 'unset' | 'met' } | { kind: 'below' | 'above' | 'limit'; amount: string }
+
+function exactDifference(larger: Decimal, smaller: Decimal): string {
+  if (smaller.isZero()) return text(larger)
+  // Aligner les deux valeurs jusqu’au dernier chiffre significatif sans arrondir l’écart.
+  const precision = Math.max(larger.sd(), larger.e - smaller.e + smaller.sd())
+  const Exact = precision > D.precision ? D.clone({ precision }) : D
+  return text(new Exact(larger).minus(smaller))
+}
+
+/** Écart entre l’apport enregistré et la cible du jour, sans la tolérance de la note. */
+export function targetGap(summary: Summary, nutrient: Nutrient): TargetGap {
+  const { low, high } = range(summary.targets[nutrient])
+  if (!low && !high) return { kind: 'unset' }
+  if (nutrient !== 'water' && summary.actual.values[nutrient] == null) return { kind: 'missing' }
+  if (nutrient !== 'water' && summary.actual.incomplete.includes(nutrient)) return { kind: 'partial' }
+  const value = observation(nutrient, summary.actual, summary.water)
+  if (value === undefined) return { kind: 'missing' }
+  if (low && value.lt(low)) return { kind: 'below', amount: exactDifference(low, value) }
+  if (high && value.gt(high)) return { kind: 'above', amount: exactDifference(value, high) }
+  if (high && !low) return { kind: 'limit', amount: exactDifference(high, value) }
+  return { kind: 'met' }
+}
+
 /** Couverture en pourcentage (0–100), y compris lorsque la note n’est pas admissible.
  * Une cible ponctuelle est représentée par deux bornes identiques (tolérance de ±10 %).
  */

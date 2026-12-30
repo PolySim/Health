@@ -90,6 +90,30 @@
     width: 2.2rem;
     flex: none;
   }
+  & .ag-nutrition {
+    font-size: 0.9rem;
+  }
+  & .ag-nutrition-detail {
+    max-width: 46rem;
+  }
+  & .ag-week .ag-date:has(.ag-gap) {
+    flex-wrap: wrap;
+    align-content: center;
+    row-gap: 4px;
+  }
+  & .ag-gap {
+    width: 100%;
+    font-size: 0.8rem;
+    line-height: 1.35;
+    color: var(--accent);
+    font-weight: 650;
+  }
+  & .ag-month .ag-gap {
+    margin-top: auto;
+  }
+  & .ag-month .ag-date .ag-gap span {
+    white-space: normal;
+  }
   & .ag-add {
     grid-column: -2;
     grid-row: 1;
@@ -235,7 +259,7 @@
       display: none;
     }
     & .ag-week .ag-line {
-      grid-template-columns: 4rem 1fr 44px;
+      grid-template-columns: 5rem minmax(0, 1fr) 44px;
       align-content: start;
     }
     & .ag-week .ag-slot {
@@ -249,6 +273,9 @@
       font-size: 0.72rem;
       justify-content: center;
       align-self: start;
+    }
+    & .ag-week .ag-date:has(.ag-gap) {
+      flex-wrap: nowrap;
     }
     & .ag-day .ag-event {
       grid-template-columns: 1fr;

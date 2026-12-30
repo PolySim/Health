@@ -140,7 +140,7 @@
     table-layout: auto;
   }
   & .daily-totals .daily-ledger thead th:first-child {
-    width: 25%;
+    width: 40%;
   }
   & .daily-ledger small {
     font-weight: 400;
@@ -183,26 +183,18 @@
     text-align: right;
     color: var(--ink);
   }
-  & .daily-coverage {
-    display: flex;
-    align-items: center;
-    justify-content: flex-end;
-    gap: 8px;
-    white-space: nowrap;
-    font-weight: 600;
+  & .daily-scores thead th:last-child {
+    width: 46%;
   }
-  & .daily-coverage > span {
-    flex: 1;
-    height: 5px;
-    border-radius: 4px;
-    overflow: hidden;
-    background: var(--line);
-  }
-  & .daily-coverage > span > span {
+  & .daily-gaps > span {
     display: block;
-    height: 100%;
-    background: var(--accent);
-    border-radius: inherit;
+    margin-bottom: 6px;
+  }
+  & .daily-totals td:is([data-gap='missing'], [data-gap='partial'], [data-gap='unset']) {
+    background: transparent;
+    color: var(--muted);
+    font-weight: 500;
+    font-size: 0.875rem;
   }
   & .daily-trends th:nth-child(2) {
     width: 34%;
@@ -279,7 +271,7 @@
       color: var(--muted);
     }
     &.daily-ledger:where(.daily-totals *) tbody tr {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
+      grid-template-columns: 38% 62%;
     }
     &.daily-ledger:where(.daily-totals *) td::before {
       min-height: 0;

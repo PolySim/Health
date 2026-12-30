@@ -15,6 +15,46 @@ import {
 import { amount, composition, decimal, fmt, numeric, submit, title, type Run } from './common'
 import { portionGrams, portionsFromGrams, practicalPortion } from '../food-portions'
 
+export function MealName({
+  label,
+  value,
+  change,
+  editing = false,
+}: {
+  label: string
+  value: string
+  change: (name: string) => void
+  editing?: boolean
+}) {
+  const input = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    if (editing) input.current?.focus()
+  }, [editing])
+  return (
+    <div className="meal-name">
+      <label>
+        {label}
+        <input ref={input} name="name" required value={value} onChange={(e) => change(e.target.value)} />
+      </label>
+      <div role="group" aria-label="Suggestions de noms">
+        {['Petit déjeuner', 'Déjeuner', 'Goûter', 'Dîner', 'Collation'].map((name) => (
+          <button
+            key={name}
+            type="button"
+            className="quiet"
+            onClick={() => {
+              change(name)
+              input.current?.focus()
+            }}
+          >
+            {name}
+          </button>
+        ))}
+      </div>
+    </div>
+  )
+}
+
 type EntryLine = Line & { portionG?: number | undefined; originalGrams?: string | undefined }
 type Editor = {
   data: Workspace
@@ -204,7 +244,7 @@ const positive = (line: EntryLine) => {
     /[1-9]/.test(entryQuantity(line))
   )
 }
-const valid = (lines: Line[]) => lines.length > 0 && lines.every(positive)
+export const valid = (lines: Line[]) => lines.length > 0 && lines.every(positive)
 function combined(draft: Draft) {
   const items = new Map<string, Line>()
   for (const l of clean(draft.portions.flatMap((p) => p.lines))) {
@@ -367,10 +407,7 @@ export function Planner({ data, profile, date, run, finish, source, actual }: Se
             </Select>
           </label>
         )}
-        <label>
-          Nom du repas
-          <input value={draft.name} required onChange={(e) => patch({ name: e.target.value })} />
-        </label>
+        <MealName label="Nom du repas" value={draft.name} change={(name) => patch({ name })} />
         <div className="w-fields">
           <label>
             Date du repas
