@@ -119,3 +119,65 @@ test('Calendrier : favori récurrent par jours explicites, déplacement avec ape
     )
   }
 })
+
+test('Semainier : choisir une destination au clavier, annuler puis confirmer le déplacement', async ({
+  page,
+  request,
+}) => {
+  await signIn(page, await register(page, request, 'Recette déplacement clavier'))
+  await seedDemo(page)
+  const week = '/calendar?date=2026-03-28&vue=week'
+  await page.goto(week)
+  const calendar = page.getByRole('region', { name: agenda })
+  await calendar.getByRole('button', { name: 'Ajouter un repas', exact: true }).click()
+  await chooseOption(page, combobox(page, 'Repas favori'), 'Dîner riz')
+  await page.getByRole('button', { name: 'Prévisualiser', exact: true }).click()
+  await page.getByRole('button', { name: 'Confirmer la planification', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Repas de Alex', exact: true })).toBeVisible()
+  await page.goto(week)
+
+  const saturday = 'samedi 28 mars 2026'
+  const sunday = 'dimanche 29 mars 2026'
+  const from = calendar.getByRole('region', { name: saturday, exact: true })
+  const to = calendar.getByRole('region', { name: sunday, exact: true })
+  const source = from.getByRole('article').filter({ hasText: 'Dîner riz' })
+  const destination = to.getByRole('article').filter({ hasText: 'Dîner riz' })
+  const move = source.getByRole('button', { name: 'Déplacer Dîner riz', exact: true })
+  const review = from.getByRole('region', { name: 'Aperçu du calendrier', exact: true })
+
+  async function previewByKeyboard() {
+    await expect(move).toBeFocused()
+    await page.keyboard.press('Enter')
+    await expect(from.getByRole('button', { name: `Déplacer au ${saturday}`, exact: true })).toBeFocused()
+    await page.keyboard.press('ArrowDown')
+    await expect(to.getByRole('button', { name: `Déplacer au ${sunday}`, exact: true })).toBeFocused()
+    await page.keyboard.press('Enter')
+    await expect(review.getByRole('heading')).toBeFocused()
+    const entry = review.getByRole('listitem')
+    await expect(entry).toHaveCount(1)
+    await expect(entry).toContainText('Repas · Dîner riz · Alex')
+    await expect(entry).toContainText('sam. 28 mars 2026 à 19:00 → dim. 29 mars 2026 à 19:00')
+  }
+
+  await expect(source).toHaveCount(1)
+  await expect(destination).toHaveCount(0)
+  await move.focus()
+  await previewByKeyboard()
+  await page.keyboard.press('Escape')
+  await expect(move).toBeFocused()
+  await expect(move).toHaveAttribute('aria-expanded', 'false')
+  await expect(review).toHaveCount(0)
+  await expect(source).toHaveCount(1)
+  await expect(destination).toHaveCount(0)
+
+  await previewByKeyboard()
+  await page.keyboard.press('Tab')
+  await expect(from.getByRole('button', { name: 'Confirmer le déplacement', exact: true })).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(destination).toHaveCount(1)
+  await page.reload()
+  await expect(destination).toHaveCount(1)
+  await expect(destination).toContainText('19:00')
+  await expect(destination).toContainText('Alex · Prévu')
+  await expect(source).toHaveCount(0)
+})

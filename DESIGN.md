@@ -1,77 +1,75 @@
 ---
 name: Cadence
-description: Carnet de bord sportif du foyer
+description: Agenda des repas et séances du foyer
 colors:
-  primary: '#193fbe'
-  ink: '#14213e'
-  paper: '#faf9f4'
-  tint: '#e5edff'
-  field: '#788399'
-  projection: '#c6ef73'
+  primary: '#126049'
+  deep: '#093d30'
+  ink: '#192e28'
+  muted: '#50635c'
+  paper: '#ffffff'
+  rail: '#f3f6f1'
+  tint: '#e2efe7'
+  line: '#d7e0da'
+  field: '#859990'
 typography:
   display:
-    fontFamily: Space Grotesk
-    fontWeight: 680
+    fontFamily: Georgia, Times New Roman, serif
+    fontWeight: 400
+    fontSize: clamp(2rem, 3.25vw, 2.85rem)
+    lineHeight: 1.12
+    letterSpacing: -0.032em
   body:
-    fontFamily: DM Sans
+    fontFamily: DM Sans Variable, sans-serif
     fontSize: 1rem
+    lineHeight: 1.5
     fontWeight: 400
 rounded:
-  control: 8px
-  panel: 14px
+  control: 6px
 spacing:
   stack: 18px
-  panel: 26px
+  fields: 12px
 ---
 
 # Design System: Cadence
 
 ## Overview
 
-**Creative North Star: "Le carnet de piste"**
-
-Une couverture illustrée à l’entrée, des pages de travail sobres à l’intérieur. Le mouvement des pistes et les trois obliques du logotype donnent le rythme. Les données restent alignées, même quand les chiffres changent.
-
-- Encre marine sur papier ivoire
-- Commandes cobalt, projections citron vert
-- Titres compacts et chiffres tabulaires
+Un agenda de foyer. Sur ordinateur, les rubriques et le profil actif restent à gauche. La page s’ouvre sur son titre et, lorsque le travail dépend du jour choisi, la date et les flèches de période. La couverture reprend les arcs du C de Cadence.
 
 ## Colors
 
-Le cobalt indique les actions ou la sélection sur fond pâle. Les projections en vert citron restent sur fond marine. Le rouge signale les erreurs et actions destructives.
+Encre sombre sur papier blanc, vert pin pour les actions, sauge pour le jour sélectionné et les projections. Réserver la terre cuite à la marque et les tons rouille aux erreurs. Les profils gardent leur propre couleur et leur nom.
 
 ## Typography
 
-Space Grotesk compose les titres sur des lignes courtes. DM Sans porte les formulaires et tableaux. Les paragraphes restent sous 70 caractères par ligne environ.
+Georgia pour les titres de page et les dates du semainier. DM Sans pour les commandes, les intertitres et les chiffres tabulaires. Garder les unités près des mesures et les libellés au-dessus des champs.
 
 ## Layout
 
-La page principale juxtapose la tâche et son récapitulatif. À 970 px et moins, ils se suivent, avec des raccourcis vers les sections éloignées. Les apports se lisent par nutriment dans les conteneurs étroits.
+À partir de 971 px, le contenu se partage entre le travail en cours et les apports, l’aperçu ou l’éditeur. Sans séances, le formulaire dispose de toute la largeur utile, sans colonne vide. Jusqu’à 970 px, empiler les sections, proposer des raccourcis et ancrer les cinq actions principales en bas de l’écran.
 
 ## Elevation & Depth
 
-Des aplats et filets séparent les sections. Les ombres sont réservées aux notifications et aux menus ou calendriers superposés.
+Séparer les rubriques par l’espace et des filets fins. Réserver les ombres aux menus flottants et aux messages temporaires.
 
 ## Shapes
 
-Les trois obliques de la marque répondent aux courbes de la piste. Les champs ont des angles plus serrés que les panneaux.
+Commandes légèrement arrondies, tableaux et pages à angles droits. Les arcs de la couverture ne se répètent pas sur les écrans de travail.
 
 ## Components
 
-- Navigation : libellés visibles, action d’ajout pleine, sélection sur fond clair. Les cinq destinations principales passent en bas sur mobile.
-- Boutons et champs : hauteur de 44 px pour les commandes principales, focus contrasté, fond blanc pour la saisie.
-- Listes : le chevron ouvre un menu avec une coche sur la sélection. Au-delà de dix options, un filtre permet de chercher sans accents.
-- Dates : saisie JJ/MM/AAAA ou calendrier à sept colonnes commençant le lundi. Le jour sélectionné est cobalt ; un point distingue aujourd’hui. Dans l’agenda, les jours renseignés affichent un compte ou un point selon la largeur.
-- Récapitulatif : les données consommées, prévues et projetées restent côte à côte.
+Le semainier présente un jour par ligne et trois moments de la journée. Sous 46 rem de largeur disponible, regrouper les événements par ordre chronologique et conserver l’ajout daté. Pour déplacer un repas prévu, choisir le jour, vérifier l’aperçu puis confirmer. Échap annule. Les vues mois et semaine donnent accès au jour.
+
+Réutiliser Select et DateField. Prévoir des cibles de 44 px, un focus contrasté et un retour au déclencheur après annulation.
 
 ## Do's and Don'ts
 
 ### Do
 
-- Conserver le texte des états et les unités.
-- Distinguer le focus clavier de la page active.
+- Afficher le profil, la date et les conséquences d’une action sur une série.
+- Distinguer une valeur nulle, inconnue ou partielle et le prévu du réalisé.
 
 ### Don't
 
-- Ne pas assimiler une absence de donnée à zéro.
-- Ne pas masquer le profil actif derrière une icône.
+- Ne pas dupliquer une grille de dates par une liste des mêmes journées.
+- Ne pas empiler des cartes pour matérialiser chaque section.

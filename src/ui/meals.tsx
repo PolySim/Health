@@ -1,6 +1,6 @@
 import { Select, Choice } from './select'
 import { DateField } from './date-field'
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Check, Plus, Trash2 } from 'lucide-react'
 import {
   inactiveCompositionRefs,
@@ -16,6 +16,16 @@ import { amount, composition, decimal, fmt, numeric, submit, title, type Run } f
 
 type Editor = { data: Workspace; lines: Line[]; change: (lines: Line[]) => void; foodOnly?: boolean }
 export function Lines({ data, lines, change, foodOnly }: Editor) {
+  const group = useRef<HTMLDivElement>(null)
+  function focusLine(index: number) {
+    requestAnimationFrame(() => {
+      const quantity = group.current?.querySelectorAll<HTMLInputElement>('.w-line input[aria-invalid]')[index]
+      if (quantity) {
+        quantity.focus()
+        quantity.select()
+      } else group.current?.querySelector<HTMLButtonElement>(':scope > .c-select button')?.focus()
+    })
+  }
   const inactive = inactiveCompositionRefs(data.foods, data.recipes)
   const options = [
     ...data.foods
@@ -46,9 +56,10 @@ export function Lines({ data, lines, change, foodOnly }: Editor) {
     const next = lines.slice()
     next[index] = { kind, ref, unit, quantity }
     change(next)
+    focusLine(index)
   }
   return (
-    <div className="w-stack">
+    <div className="w-stack entry-lines" ref={group}>
       {lines.map((l, i) => {
         const name = title(data, l) ?? 'Ingrédient'
         const update = (patch: Partial<Line>) =>
@@ -103,14 +114,17 @@ export function Lines({ data, lines, change, foodOnly }: Editor) {
               className="quiet"
               type="button"
               aria-label={`Retirer ${name}`}
-              onClick={() => change(lines.filter((_, k) => k !== i))}
+              onClick={() => {
+                change(lines.filter((_, k) => k !== i))
+                focusLine(i)
+              }}
             >
               <Trash2 />
             </button>
             {!positive(l) && (
               <small className="w-quantity-error">Saisissez une quantité supérieure à zéro.</small>
             )}
-            {unknown && <small style={{ gridColumn: '1/-1' }}>Allergènes : composition à vérifier</small>}
+            {unknown && <small>Allergènes : composition à vérifier</small>}
           </div>
         )
       })}
@@ -172,6 +186,10 @@ export function Planner({ data, profile, date, run, finish, source, actual }: Se
   const [active, setActive] = useState(profile.id)
   const [preview, setPreview] = useState<{ draft: Draft; feedback: Feedback; key: string }>()
   const editor = useRef<HTMLDivElement>(null)
+  const feedback = useRef<HTMLParagraphElement>(null)
+  useEffect(() => {
+    if (preview) feedback.current?.focus()
+  }, [preview])
   function editPortion(id: string) {
     setActive(id)
     requestAnimationFrame(() => {
@@ -224,7 +242,10 @@ export function Planner({ data, profile, date, run, finish, source, actual }: Se
   const conflicts = preview?.feedback.conflicts ?? []
   return (
     <form
-      className="w-split w-planner"
+      className="w-split w-planner entry-sheet"
+      onInput={(event) => {
+        if (event.target instanceof HTMLInputElement && event.target.closest('.c-date')) setPreview(undefined)
+      }}
       onSubmit={submit(() => {
         if (ready && !preview) review()
       })}
@@ -291,7 +312,9 @@ export function Planner({ data, profile, date, run, finish, source, actual }: Se
           </label>
         </div>
         <details>
-          <summary>Répétition</summary>
+          <summary>
+            Répétition{draft.repeat && ` · ${draft.repeat.count} repas, tous les ${draft.repeat.days} j`}
+          </summary>
           <div className="w-fields">
             <label>
               Occurrences
@@ -318,26 +341,30 @@ export function Planner({ data, profile, date, run, finish, source, actual }: Se
             )}
           </div>
         </details>
-        <h2 className="w-entry">Pour qui ?</h2>
-        <div className="w-row">
-          {people.map((p) => {
-            const selected = draft.portions.some((x) => x.profileId === p.id)
-            return (
-              <label className="w-check" key={p.id}>
-                <input
-                  type="checkbox"
-                  checked={selected}
-                  disabled={selected && draft.portions.length === 1}
-                  onChange={(e) => toggle(p.id, e.target.checked)}
-                />
-                {p.name}
-              </label>
-            )
-          })}
-        </div>
+        {people.length > 1 && (
+          <>
+            <h2 className="w-entry">Pour qui ?</h2>
+            <div className="w-row">
+              {people.map((p) => {
+                const selected = draft.portions.some((x) => x.profileId === p.id)
+                return (
+                  <label className="w-check" key={p.id}>
+                    <input
+                      type="checkbox"
+                      checked={selected}
+                      disabled={selected && draft.portions.length === 1}
+                      onChange={(e) => toggle(p.id, e.target.checked)}
+                    />
+                    {p.name}
+                  </label>
+                )
+              })}
+            </div>
+          </>
+        )}
         <div className="w-stack" ref={editor}>
           {draft.portions.length === 1 ? (
-            <h3>Portion de {person(active)?.name}</h3>
+            <h3 className="w-entry">Portion de {person(active)?.name}</h3>
           ) : (
             <div className="w-row w-portions" role="group" aria-label="Portion à modifier">
               {draft.portions.map((p) => (
@@ -428,7 +455,11 @@ export function Planner({ data, profile, date, run, finish, source, actual }: Se
             </div>
           )
         })}
-        {preview && <p role="status">{preview.feedback.message}</p>}
+        {preview && (
+          <p role="status" tabIndex={-1} ref={feedback}>
+            {preview.feedback.message}
+          </p>
+        )}
         {conflicts.map((c, i) => (
           <p role="alert" key={i}>
             {c}
@@ -454,9 +485,10 @@ export function Planner({ data, profile, date, run, finish, source, actual }: Se
               type="button"
               className="primary"
               disabled={!ready || (!!conflicts.length && !draft.allowExisting)}
-              onClick={() =>
+              onClick={(event) => {
+                if (!event.currentTarget.form?.reportValidity()) return
                 run({ type: 'plan', draft: preview.draft, key: preview.key }, () => finish(preview.draft))
-              }
+              }}
             >
               Confirmer la planification
             </button>
@@ -507,7 +539,7 @@ export function MealRow({
   return (
     <article className="w-entry w-stack w-meal">
       <div className="w-row">
-        <time>{m.time.slice(0, 5)}</time>
+        <time dateTime={`${m.date}T${m.time}`}>{m.time.slice(0, 5)}</time>
         <h3>{m.name}</h3>
         <span>{status[m.status]}</span>
       </div>
@@ -549,7 +581,7 @@ export function MealRow({
         </div>
         {m.status === 'planned' && (
           <form
-            className="w-row"
+            className="entry-reschedule"
             onSubmit={submit((get) =>
               run({ type: 'reschedule', ...ref, date: get('date'), time: get('time') }),
             )}

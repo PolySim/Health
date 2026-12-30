@@ -92,7 +92,9 @@ export function DateField({
     commit(date)
   }
   useLayoutEffect(() => {
-    if (cursor) focusDay.current?.focus({ preventScroll: true })
+    if (!cursor) return
+    focusDay.current?.focus({ preventScroll: true })
+    focusDay.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   }, [cursor])
   const first = cursor.slice(0, 7) + '-01'
   function move(direction: -1 | 1, year = false) {

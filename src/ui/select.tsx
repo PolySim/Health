@@ -82,6 +82,7 @@ export function Select({
     setInvalid(false)
     close()
     trigger.current!.focus({ preventScroll: true })
+    if (next === current?.value) return
     notifyForm(trigger.current!)
     onValueChange?.(next)
   }

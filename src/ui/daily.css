@@ -1,0 +1,252 @@
+.workspace .daily-sheet {
+  & :is(button, input) {
+    border-radius: 6px;
+  }
+  & :is(h2, h3) {
+    font-family: inherit;
+  }
+  & :is(.daily-report, .daily-side) {
+    container-type: inline-size;
+  }
+  & [tabindex='-1'] {
+    scroll-margin-block: 6rem;
+  }
+  & .w-shortcuts {
+    margin: 0;
+    border-bottom: 1px solid var(--line);
+    text-underline-offset: 4px;
+  }
+  & .daily-section {
+    margin-top: 8px;
+    padding-top: 20px;
+    border-top: 1px solid var(--line);
+  }
+  & .daily-log > .w-between p,
+  & .daily-report > p {
+    font-size: 0.9rem;
+  }
+  & .daily-empty {
+    border-block: 1px solid var(--line);
+    padding-block: 24px;
+  }
+  & .daily-empty + .daily-section {
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+  & .daily-meal > details {
+    padding: 0;
+    border: 0;
+  }
+  & .daily-sessions {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+  }
+  & .daily-sessions li {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 16px;
+    align-items: baseline;
+    padding-block: 12px;
+    border-top: 1px solid var(--line);
+  }
+  & .daily-sessions li span:first-of-type {
+    flex: 1 1 10rem;
+    font-weight: 600;
+  }
+  & .daily-sessions li span:last-child {
+    margin-left: auto;
+    font-size: 0.9rem;
+    color: var(--muted);
+  }
+  & .daily-water [aria-live] {
+    text-align: right;
+    color: var(--accent);
+  }
+  & .daily-water > .w-row > button {
+    background: var(--tint);
+    border-color: transparent;
+    flex: 1 0 auto;
+  }
+  & .daily-water > .w-row > button:enabled:hover {
+    border-color: var(--accent);
+  }
+  & .daily-water details[open] {
+    flex-basis: 100%;
+  }
+  & .daily-water label {
+    flex: 1 1 8rem;
+  }
+  & .daily-periods p {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 16px;
+    justify-content: space-between;
+    align-items: baseline;
+    max-width: none;
+    padding: 12px 0;
+    font-size: 0.9rem;
+    border-bottom: 1px solid var(--line);
+  }
+  & .daily-periods p:first-child {
+    border-top: 1px solid var(--accent);
+    color: var(--ink);
+    font-size: 1rem;
+  }
+  & .daily-periods p:first-child strong {
+    color: var(--accent);
+  }
+  & .daily-periods span,
+  & .daily-scores th button {
+    font:
+      400 1.05rem/1.35 Georgia,
+      serif;
+  }
+  & .daily-periods p:first-child span {
+    font-size: 1.25rem;
+  }
+  & .w-insight-table caption {
+    font-size: 1.1rem;
+    padding-bottom: 6px;
+  }
+  & table :is(th, td) {
+    vertical-align: middle;
+    padding: 10px 6px;
+  }
+  & table :is(th, td):first-child {
+    padding-left: 0;
+  }
+  & table tbody th {
+    font-weight: 650;
+  }
+  & table thead th {
+    border-bottom-color: var(--accent);
+    vertical-align: bottom;
+  }
+  & .daily-totals h2 {
+    margin-bottom: 12px;
+  }
+  & .daily-totals th span {
+    color: var(--muted);
+    font-weight: 400;
+  }
+  & .daily-ledger {
+    text-align: right;
+  }
+  & .daily-ledger thead th:first-child {
+    width: 31%;
+  }
+  & .daily-ledger small {
+    font-weight: 400;
+  }
+  & .daily-totals td:last-child,
+  & .daily-suggestions td:nth-child(3),
+  & .daily-scores tr:has([aria-current='date']) {
+    background: var(--tint);
+    color: var(--accent);
+    font-weight: 700;
+  }
+  & .daily-totals tbody tr:first-child td {
+    font-size: 1rem;
+    font-weight: 700;
+  }
+  & .daily-scores tbody :is(th, td) {
+    padding-block: 3px;
+  }
+  & .daily-scores th button {
+    padding-inline: 4px;
+    justify-content: start;
+    text-decoration: underline;
+    text-decoration-thickness: 1px;
+    text-underline-offset: 4px;
+  }
+  & .daily-scores :is(th, td):last-child {
+    text-align: right;
+  }
+  & .daily-scores meter {
+    display: block;
+    accent-color: var(--accent);
+  }
+  & .daily-trends th:nth-child(2) {
+    width: 34%;
+  }
+  & .daily-trends th:nth-child(3) {
+    width: 12%;
+  }
+  & :is(.daily-trends, .daily-suggestions table) td:last-child {
+    color: var(--muted);
+    font-weight: 500;
+  }
+  & .daily-suggestions > details {
+    padding-top: 0;
+  }
+  & .daily-suggestions summary {
+    font-size: 1rem;
+  }
+  & .daily-suggestions form label {
+    grid-template-columns: 1fr minmax(7rem, 32%);
+    align-items: center;
+    gap: 12px;
+  }
+  & .daily-suggestions form button:not(:disabled) {
+    background: var(--accent);
+    color: white;
+    border-color: transparent;
+  }
+  & .daily-suggestions form button:enabled:hover {
+    background: var(--deep);
+  }
+}
+
+@media (min-width: 971px) {
+  .workspace .daily-sheet .daily-side {
+    border-left: 1px solid var(--line);
+    padding-left: clamp(20px, 2.5vw, 38px);
+    margin-left: clamp(-38px, -2.5vw, -20px);
+  }
+}
+
+@container (max-width: 386px) {
+  .workspace .daily-sheet :is(.daily-ledger, .daily-trends) {
+    & thead {
+      position: absolute;
+      clip-path: inset(50%);
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+    }
+    & tbody tr {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      padding-block: 10px;
+      border-top: 1px solid var(--line);
+      text-align: left;
+    }
+    & tbody :is(th, td) {
+      padding: 4px;
+      border: 0;
+    }
+    & tbody th {
+      grid-column: 1 / -1;
+    }
+    & th small {
+      display: inline;
+      margin-left: 8px;
+    }
+    & td::before {
+      content: attr(data-label);
+      display: block;
+      min-height: 3em;
+      font-size: 0.75rem;
+      font-weight: 500;
+      color: var(--muted);
+    }
+    &.daily-trends tbody tr {
+      grid-template-columns: 40% 19% 41%;
+    }
+  }
+  .workspace .daily-sheet .daily-scores :is(th, td) {
+    padding-inline: 2px;
+  }
+}

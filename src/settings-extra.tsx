@@ -50,20 +50,10 @@ export function SettingsExtra({
   }
   return (
     <section className="w-stack w-privacy">
-      <h2>Confidentialité et exports</h2>
-      <fieldset className="w-stack" disabled={busy}>
-        <button
-          type="button"
-          onClick={() =>
-            void perform(async () => {
-              const result = await authClient.revokeOtherSessions()
-              if (result.error) throw new Error('Révocation indisponible.')
-              return 'Autres sessions révoquées.'
-            })
-          }
-        >
-          Révoquer les autres sessions
-        </button>
+      <h2 id="exports" tabIndex={-1}>
+        Exports
+      </h2>
+      <fieldset className="w-split entry-sheet" disabled={busy} aria-busy={busy}>
         <form
           className="w-stack w-panel"
           onSubmit={(event) => {
@@ -132,61 +122,89 @@ export function SettingsExtra({
                 </label>
               </div>
               {scopes.map(([code, label]) => (
-                <label key={code} className="flex items-center" style={{ display: 'flex' }}>
+                <label key={code} className="w-check">
                   <input type="checkbox" name={code} defaultChecked />
                   {label}
                 </label>
               ))}
             </>
           )}
-          <label>
-            Séparateur CSV
-            <Select name="separator" defaultValue=";">
-              <Choice value=";">Point-virgule</Choice>
-              <Choice value=",">Virgule</Choice>
-            </Select>
-          </label>
+          <details>
+            <summary>Format CSV</summary>
+            <label>
+              Séparateur CSV
+              <Select name="separator" defaultValue=";">
+                <Choice value=";">Point-virgule</Choice>
+                <Choice value=",">Virgule</Choice>
+              </Select>
+            </label>
+          </details>
           <button className="primary" disabled={mode === 'profile' && !profile}>
             Demander l’export
           </button>
         </form>
-        {query.isError && (
-          <p role="alert">
-            Impossible de charger les exports. <button onClick={() => void query.refetch()}>Réessayer</button>
-          </p>
-        )}
-        {query.data?.map((job) => (
-          <div key={job.id} className="w-entry w-between">
-            <span>
-              {job.scope === 'profile' ? 'Dossier pour un tiers' : 'Sauvegarde'} ·{' '}
-              {job.status === 'ready'
-                ? 'prêt'
-                : job.status === 'failed'
-                  ? 'échec'
-                  : job.status === 'queued'
-                    ? 'en attente'
-                    : 'en cours'}
-            </span>
-            {job.status === 'ready' && (
-              <a className="underline" href={'/api/export/' + job.id}>
-                Télécharger
-              </a>
-            )}
-            <button
-              type="button"
-              onClick={() =>
-                void perform(async () => {
-                  const result = await revokeExport({ data: job.id })
-                  if (!result.ok) throw new Error(result.message)
-                  await query.refetch()
-                  return 'Export retiré.'
-                })
-              }
-            >
-              Retirer le fichier
-            </button>
-          </div>
-        ))}
+        <section className="w-stack" aria-live="polite">
+          <h3>Fichiers demandés</h3>
+          {query.isPending && <p>Chargement des exports…</p>}
+          {query.isSuccess && !query.data.length && <p>Aucun export disponible.</p>}
+          {query.isError && (
+            <p role="alert">
+              Impossible de charger les exports.{' '}
+              <button onClick={() => void query.refetch()}>Réessayer</button>
+            </p>
+          )}
+          {query.data?.map((job) => (
+            <div key={job.id} className="w-entry w-between">
+              <span>
+                {job.scope === 'profile' ? 'Dossier pour un tiers' : 'Sauvegarde'} ·{' '}
+                {job.status === 'ready'
+                  ? 'prêt'
+                  : job.status === 'failed'
+                    ? 'échec'
+                    : job.status === 'queued'
+                      ? 'en attente'
+                      : 'en cours'}
+              </span>
+              {job.status === 'ready' && (
+                <a className="underline" href={'/api/export/' + job.id}>
+                  Télécharger
+                </a>
+              )}
+              <button
+                type="button"
+                onClick={() =>
+                  void perform(async () => {
+                    const result = await revokeExport({ data: job.id })
+                    if (!result.ok) throw new Error(result.message)
+                    await query.refetch()
+                    return 'Export retiré.'
+                  })
+                }
+              >
+                Retirer le fichier
+              </button>
+            </div>
+          ))}
+        </section>
+      </fieldset>
+      <h2 className="w-entry" id="compte" tabIndex={-1}>
+        Compte et sécurité
+      </h2>
+      <fieldset className="w-stack" disabled={busy} aria-busy={busy}>
+        <div className="w-row">
+          <button
+            type="button"
+            onClick={() =>
+              void perform(async () => {
+                const result = await authClient.revokeOtherSessions()
+                if (result.error) throw new Error('Révocation indisponible.')
+                return 'Autres sessions révoquées.'
+              })
+            }
+          >
+            Révoquer les autres sessions
+          </button>
+        </div>
         {profile && (
           <details>
             <summary>Supprimer le profil {profile.name}</summary>
@@ -208,7 +226,10 @@ export function SettingsExtra({
                 })
               }}
             >
-              <p>Le suivi individuel sera effacé. Les portions des autres profils restent intactes.</p>
+              <p>
+                Le suivi de {profile.name} sera définitivement effacé. Les portions des autres profils restent
+                intactes.
+              </p>
               <label>
                 Nom du profil à supprimer
                 <input name="name" required />
@@ -217,7 +238,7 @@ export function SettingsExtra({
                 Mot de passe
                 <input name="password" type="password" autoComplete="current-password" required />
               </label>
-              <button>Supprimer définitivement</button>
+              <button className="danger">Supprimer définitivement</button>
             </form>
           </details>
         )}
@@ -261,7 +282,7 @@ export function SettingsExtra({
                 maxLength={1024}
               />
             </label>
-            <button>Supprimer définitivement le compte</button>
+            <button className="danger">Supprimer définitivement le compte</button>
           </form>
         </details>
       </fieldset>

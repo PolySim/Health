@@ -1,18 +1,18 @@
 @import 'tailwindcss' theme(static) source('./');
 @import './ui/controls.css';
 @import '@fontsource-variable/dm-sans/index.css';
-@import '@fontsource-variable/space-grotesk/index.css';
 :root {
-  --ink: #14213e;
-  --muted: #505d74;
-  --accent: #193fbe;
-  --deep: #102d91;
-  --tint: #e5edff;
-  --line: #cbd1db;
-  --field: #788399;
-  --paper: #faf9f4;
+  --ink: #192e28;
+  --muted: #50635c;
+  --accent: #126049;
+  --deep: #093d30;
+  --tint: #e2efe7;
+  --line: #d7e0da;
+  --field: #859990;
+  --paper: #fff;
   --surface: #fff;
-  --display: 'Space Grotesk Variable', sans-serif;
+  --display: 'DM Sans Variable', sans-serif;
+  --serif: Georgia, 'Times New Roman', serif;
   font-family: 'DM Sans Variable', sans-serif;
   background: var(--paper);
   color: var(--ink);
@@ -22,7 +22,7 @@
   display: flex;
   align-items: center;
   gap: 9px;
-  font: 700 1.65rem/1 var(--display);
+  font: bold italic 1.75rem/1 var(--serif);
   letter-spacing: -0.04em;
   color: var(--accent);
 }
@@ -40,7 +40,7 @@
   overflow-wrap: anywhere;
 }
 .account-page:has(.cover) {
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(0, 42%) 1fr;
   padding: 0;
   gap: 0;
   align-content: stretch;
@@ -50,8 +50,8 @@
   align-self: stretch;
   width: 100%;
   overflow: hidden;
-  background: var(--accent);
-  color: #fff9e9;
+  background: var(--deep);
+  color: #fffaf0;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
@@ -69,7 +69,7 @@
   z-index: 1;
   color: inherit;
   width: fit-content;
-  background: var(--accent);
+  background: transparent;
   padding: 6px 10px;
   margin: -6px -10px;
 }
@@ -93,7 +93,7 @@
   display: none;
 }
 .account-page h1 {
-  font: 700 clamp(2.2rem, 4vw, 3.35rem)/1.02 var(--display);
+  font: normal clamp(2rem, 4vw, 3rem)/1.1 var(--serif);
   letter-spacing: -0.04em;
   text-wrap: balance;
   margin: 32px 0;

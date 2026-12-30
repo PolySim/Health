@@ -1,6 +1,7 @@
+import './entries.css'
 import { Select, Choice } from './select'
 import { useQueryClient } from '@tanstack/react-query'
-import { useRef, useState, type Ref } from 'react'
+import { useEffect, useRef, useState, type ReactNode, type Ref } from 'react'
 import {
   ciqualQueryMax,
   foldFoodSearch,
@@ -38,193 +39,197 @@ export function Profiles({
   const [url, setUrl] = useState('')
   const mine = !data.profiles.length
   const self = data.profiles.find((p) => p.healthJournal !== 'unavailable')
+  const healthProfile = self && (!self.archived || self.healthJournal !== 'disabled') ? self : undefined
   const siiProfile =
     profile?.siiJournal && profile.siiJournal !== 'unavailable'
       ? profile
       : data.profiles.find((p) => p.archived && (p.siiJournal === 'enabled' || p.siiJournal === 'outdated'))
   return (
-    <div className={mine ? 'w-first' : 'w-split'}>
-      <section className="w-stack">
-        <h2>{mine ? 'Mon premier profil' : 'Profils du foyer'}</h2>
-        {data.profiles.map((p) => (
-          <div className="w-between w-entry" key={p.id}>
-            <strong>
-              {p.name}
-              {p.archived ? ' (archivé)' : ''}
-            </strong>
-            <button onClick={() => run({ type: 'archiveProfile', profileId: p.id, archived: !p.archived })}>
-              {p.archived ? 'Restaurer' : 'Archiver'}
-            </button>
-          </div>
-        ))}
-        {siiProfile && (
-          <SiiJournalSettings
-            key={`${siiProfile.id}:${siiProfile.siiJournal}`}
-            profile={siiProfile}
-            run={run}
-          />
-        )}
-        {!mine && <h3>Inviter un autre adulte</h3>}
-        <p>
-          Toute personne connectée à ce compte peut consulter et modifier les profils du foyer. Ne partagez
-          pas votre mot de passe.
-        </p>
-        {!mine && (
+    <>
+      {!mine && (
+        <nav className="entry-index" aria-label="Rubriques des réglages">
+          <a href="#foyer">Foyer</a>
+          {profile && <a href="#objectifs">Objectifs</a>}
+          {(siiProfile || healthProfile) && <a href="#journaux">Accords de santé</a>}
+          <a href="#exports">Exports</a>
+          <a href="#compte">Compte</a>
+        </nav>
+      )}
+      <div className={mine ? 'w-first' : 'w-split entry-sheet'}>
+        <section className="w-stack">
+          <h2 id="foyer" tabIndex={-1}>
+            {mine ? 'Mon premier profil' : 'Profils du foyer'}
+          </h2>
+          {data.profiles.map((p) => (
+            <div className="w-between w-entry" key={p.id}>
+              <strong>
+                {p.name}
+                {p.archived ? ' (archivé)' : ''}
+              </strong>
+              <button onClick={() => run({ type: 'archiveProfile', profileId: p.id, archived: !p.archived })}>
+                {p.archived ? 'Restaurer' : 'Archiver'}
+              </button>
+            </div>
+          ))}
+          {!mine && <h3>Inviter un autre adulte</h3>}
           <p>
-            La personne invitée doit donner son accord via son lien individuel avant d’activer son profil.
+            Toute personne connectée à ce compte peut consulter et modifier les profils du foyer. Ne partagez
+            pas votre mot de passe.
           </p>
-        )}
-        <form
-          className="w-stack"
-          onSubmit={submit((get) => {
-            const values = { timezone: get('timezone'), color: get('color') }
-            if (mine) run({ type: 'createProfile', name: get('name'), ...values })
-            else run({ type: 'inviteProfile', ...values }, (result) => setUrl(result.consentUrl ?? ''))
-          })}
-        >
-          {mine && (
-            <label>
-              Mon prénom ou pseudonyme
-              <input name="name" required />
-            </label>
-          )}
-          <div className="w-fields">
-            <label>
-              Fuseau horaire
-              <input name="timezone" required defaultValue="Europe/Paris" />
-            </label>
-            <label>
-              Couleur
-              <input name="color" type="color" defaultValue="#287464" />
-            </label>
-          </div>
-          <button className="primary">{mine ? 'Créer mon profil' : 'Créer un lien d’invitation'}</button>
-        </form>
-        {url && (
-          <label>
-            Lien individuel à transmettre en privé
-            <input
-              value={url.startsWith('/') ? window.location.origin + url : url}
-              readOnly
-              onFocus={(e) => e.target.select()}
-            />
-          </label>
-        )}
-        {data.demoAvailable && (
-          <div className="w-entry w-stack">
-            <h3>Essayer à deux</h3>
-            <button onClick={() => run({ type: 'demo' })}>Charger les données de démonstration</button>
-          </div>
-        )}
-        {self && (!self.archived || self.healthJournal !== 'disabled') && (
-          <HealthJournalSettings key={self.id} profile={self} run={run} />
-        )}
-      </section>
-      {profile && (
-        <section className="w-panel w-stack">
-          <h2>Objectifs de {profile.name}</h2>
-          {profile.targetProvenance?.mode === 'assisted' && (
+          {!mine && (
             <p>
-              Dernière version applicable : proposition assistée confirmée (
-              {profile.targetProvenance.weightSource === 'journal'
-                ? 'poids issu de l’ancien journal'
-                : 'mesure saisie pour le calcul'}
-              ).
+              La personne invitée doit donner son accord via son lien individuel avant d’activer son profil.
             </p>
           )}
-          <h3>Objectifs manuels</h3>
           <form
-            key={JSON.stringify([profile.targets, profile.restrictions])}
             className="w-stack"
             onSubmit={submit((get) => {
-              const targets: Bounds = {}
-              for (const n of nutrients) {
-                const low = decimal(get(n + 'low')),
-                  high = decimal(get(n + 'high'))
-                if (low || high) targets[n] = { ...(low ? { low } : {}), ...(high ? { high } : {}) }
-              }
-              run({
-                type: 'targets',
-                profileId: profile.id,
-                date,
-                targets,
-                restrictions: list(get('restrictions')),
-              })
+              const values = { timezone: get('timezone'), color: get('color') }
+              if (mine) run({ type: 'createProfile', name: get('name'), ...values })
+              else run({ type: 'inviteProfile', ...values }, (result) => setUrl(result.consentUrl ?? ''))
             })}
           >
-            <p>À partir du {pretty(date)}. Laissez les deux bornes vides pour désactiver une cible.</p>
-            {nutrients.map((n) => (
-              <div className="w-bounds" key={n}>
-                <strong>
-                  {labels[n]} ({unit(n)})
-                </strong>
-                {(['low', 'high'] as const).map((b) => (
-                  <label key={b}>
-                    {b === 'low' ? 'Min.' : 'Max.'}
-                    <input
-                      {...numeric}
-                      aria-label={`${labels[n]} ${b === 'low' ? 'minimum' : 'maximum'}`}
-                      name={n + b}
-                      defaultValue={profile.targets[n]?.[b]}
-                    />
-                  </label>
+            {mine && (
+              <label>
+                Mon prénom ou pseudonyme
+                <input name="name" required />
+              </label>
+            )}
+            <details open={mine}>
+              <summary>Fuseau horaire et couleur</summary>
+              <div className="w-fields">
+                <label>
+                  Fuseau horaire
+                  <input name="timezone" required defaultValue="Europe/Paris" />
+                </label>
+                <label>
+                  Couleur
+                  <input name="color" type="color" defaultValue="#287464" />
+                </label>
+              </div>
+            </details>
+            <button className="primary">{mine ? 'Créer mon profil' : 'Créer un lien d’invitation'}</button>
+          </form>
+          {url && (
+            <label>
+              Lien individuel à transmettre en privé
+              <input
+                value={url.startsWith('/') ? window.location.origin + url : url}
+                readOnly
+                onFocus={(e) => e.target.select()}
+              />
+            </label>
+          )}
+          {data.demoAvailable && (
+            <div className="w-entry w-stack">
+              <h3>Essayer à deux</h3>
+              <button onClick={() => run({ type: 'demo' })}>Charger les données de démonstration</button>
+            </div>
+          )}
+        </section>
+        {profile && (
+          <section className="w-panel w-stack">
+            <h2 id="objectifs" tabIndex={-1}>
+              Objectifs de {profile.name}
+            </h2>
+            {profile.targetProvenance?.mode === 'assisted' && (
+              <p>
+                Dernière version applicable : proposition assistée confirmée (
+                {profile.targetProvenance.weightSource === 'journal'
+                  ? 'poids issu de l’ancien journal'
+                  : 'mesure saisie pour le calcul'}
+                ).
+              </p>
+            )}
+            <h3>Objectifs manuels</h3>
+            <form
+              key={JSON.stringify([profile.targets, profile.restrictions])}
+              className="w-stack"
+              onSubmit={submit((get) => {
+                const targets: Bounds = {}
+                for (const n of nutrients) {
+                  const low = decimal(get(n + 'low')),
+                    high = decimal(get(n + 'high'))
+                  if (low || high) targets[n] = { ...(low ? { low } : {}), ...(high ? { high } : {}) }
+                }
+                run({
+                  type: 'targets',
+                  profileId: profile.id,
+                  date,
+                  targets,
+                  restrictions: list(get('restrictions')),
+                })
+              })}
+            >
+              <p>À partir du {pretty(date)}. Laissez les deux bornes vides pour désactiver une cible.</p>
+              <div className="entry-bounds">
+                <div className="w-bounds" aria-hidden="true">
+                  <span>Nutriment</span>
+                  <span>Min.</span>
+                  <span>Max.</span>
+                </div>
+                {nutrients.map((n) => (
+                  <div className="w-bounds" key={n}>
+                    <strong>
+                      {labels[n]} ({unit(n)})
+                    </strong>
+                    {(['low', 'high'] as const).map((b) => (
+                      <label key={b}>
+                        <input
+                          {...numeric}
+                          aria-label={`${labels[n]} ${b === 'low' ? 'minimum' : 'maximum'}`}
+                          name={n + b}
+                          defaultValue={profile.targets[n]?.[b]}
+                        />
+                      </label>
+                    ))}
+                  </div>
                 ))}
               </div>
-            ))}
-            <label>
-              Restrictions strictes, séparées par une virgule
-              <input name="restrictions" defaultValue={profile.restrictions.join(', ')} />
-            </label>
-            <button className="primary">Enregistrer les objectifs</button>
-          </form>
-          {profile.healthJournal !== 'unavailable' &&
-            (data.summary?.closed ? (
-              <p>
-                Le bilan de ce jour est figé. Choisissez un jour ouvert pour calculer des objectifs assistés.
-              </p>
-            ) : (
-              <AssistedTargets
-                key={profile.healthJournal}
-                profile={profile}
-                training={data.training}
-                date={date}
+              <label>
+                Restrictions strictes, séparées par une virgule
+                <input name="restrictions" defaultValue={profile.restrictions.join(', ')} />
+              </label>
+              <button className="primary">Enregistrer les objectifs</button>
+            </form>
+            {profile.healthJournal !== 'unavailable' &&
+              (data.summary?.closed ? (
+                <p>
+                  Le bilan de ce jour est figé. Choisissez un jour ouvert pour calculer des objectifs
+                  assistés.
+                </p>
+              ) : (
+                <AssistedTargets
+                  key={profile.healthJournal}
+                  profile={profile}
+                  training={data.training}
+                  date={date}
+                  run={run}
+                />
+              ))}
+          </section>
+        )}
+      </div>
+      {(siiProfile || healthProfile) && (
+        <section className="entry-section w-stack">
+          <h2 id="journaux" tabIndex={-1}>
+            Accords de santé
+          </h2>
+          <div className="w-split">
+            {siiProfile && (
+              <SiiJournalSettings
+                key={`${siiProfile.id}:${siiProfile.siiJournal}`}
+                profile={siiProfile}
                 run={run}
               />
-            ))}
-          <details>
-            <summary>Supprimer mon profil</summary>
-            <form
-              className="w-stack"
-              onSubmit={(e) => {
-                e.preventDefault()
-                const form = e.currentTarget,
-                  fields = new FormData(form)
-                run(
-                  {
-                    type: 'deleteProfile',
-                    profileId: profile.id,
-                    confirmation: String(fields.get('confirmation')),
-                    password: String(fields.get('password')),
-                  },
-                  () => form.reset(),
-                )
-              }}
-            >
-              <p>La suppression de {profile.name} est définitive.</p>
-              <label>
-                Recopiez le nom du profil
-                <input required name="confirmation" />
-              </label>
-              <label>
-                Mot de passe
-                <input required type="password" name="password" autoComplete="current-password" />
-              </label>
-              <button className="danger">Supprimer définitivement</button>
-            </form>
-          </details>
+            )}
+            {healthProfile && (
+              <HealthJournalSettings key={healthProfile.id} profile={healthProfile} run={run} />
+            )}
+          </div>
         </section>
       )}
-    </div>
+    </>
   )
 }
 function HealthJournalSettings({ profile, run }: { profile: Profile; run: Run }) {
@@ -295,11 +300,137 @@ function FoodComposition({ food }: { food: Pick<Food, 'unit' | 'values'> }) {
   )
 }
 
-function CiqualCatalog({ foods, run }: { foods: FoodVersion[]; run: Run }) {
-  const [query, setQuery] = useState('')
+function ComparisonRow({ food, children }: { food: Food; children?: ReactNode }) {
+  return (
+    <article className="ciqual-row">
+      <div>
+        <h3>{food.name}</h3>
+        <p>
+          {food.state} · {food.aisle}
+        </p>
+      </div>
+      <dl>
+        {nutrients.map((n) => {
+          const value = food.values[n]
+          return (
+            <div key={n}>
+              <dt>{labels[n]}</dt>
+              <dd>{value == null ? '—' : `${value.replace('.', ',')}\u00a0${unit(n)}`}</dd>
+            </div>
+          )
+        })}
+      </dl>
+      {children}
+    </article>
+  )
+}
+
+function foodFilter(query: string) {
+  const terms = foldFoodSearch(query).split(' ')
+  const matches = (s: string) => {
+    const text = foldFoodSearch(s)
+    return terms.every((term) => text.includes(term))
+  }
+  const matchesFood = (f: FoodVersion) => matches([f.name, f.barcode, f.aisle, f.state].join(' '))
+  return { matches, matchesFood }
+}
+
+function FoodComparison({
+  foods,
+  initialQuery,
+  close,
+}: {
+  foods: FoodVersion[]
+  initialQuery: string
+  close: () => void
+}) {
+  const [query, setQuery] = useState(initialQuery)
+  const field = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    field.current?.focus()
+  }, [])
+  const results = foods.filter(foodFilter(query).matchesFood)
+  return (
+    <section className="ciqual food-comparison w-stack" aria-label="Comparer les aliments">
+      <div className="w-between">
+        <h2>Comparer les aliments</h2>
+        <button type="button" onClick={close}>
+          Retour à la bibliothèque
+        </button>
+      </div>
+      <div className="ciqual-search">
+        <label>
+          Filtrer les aliments
+          <input
+            type="search"
+            ref={field}
+            placeholder="Nom, état, rayon ou code-barres"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+          />
+        </label>
+        {query && (
+          <button
+            type="button"
+            onClick={() => {
+              setQuery('')
+              field.current?.focus()
+            }}
+          >
+            Effacer le filtre
+          </button>
+        )}
+      </div>
+      <p role="status">
+        {!foods.length
+          ? 'Aucun aliment actif dans votre bibliothèque.'
+          : !results.length
+            ? 'Aucun aliment ne correspond à ce filtre.'
+            : `${results.length} aliment${results.length > 1 ? 's' : ''}`}
+      </p>
+      {(['g', 'ml'] as const).map((basis) => {
+        const group = results.filter((food) => food.unit === basis)
+        if (!group.length) return null
+        return (
+          <section key={basis} aria-label={`Valeurs pour 100 ${basis}`}>
+            <div className="w-between ciqual-key">
+              <h3>Valeurs pour 100 {basis}</h3>
+              <span>— : valeur non renseignée</span>
+            </div>
+            {group.map((food) => (
+              <ComparisonRow key={food.id} food={food} />
+            ))}
+          </section>
+        )
+      })}
+    </section>
+  )
+}
+
+function CiqualCatalog({
+  foods,
+  run,
+  initialQuery,
+  close,
+}: {
+  foods: FoodVersion[]
+  run: Run
+  initialQuery: string
+  close: () => void
+}) {
+  const [query, setQuery] = useState(initialQuery.trim().slice(0, ciqualQueryMax))
+  const field = useRef<HTMLInputElement>(null)
+  const status = useRef<HTMLParagraphElement>(null)
+  useEffect(() => {
+    field.current?.focus()
+  }, [])
   const [page, setPage] = useState<{ number: number; result: CiqualPage }>()
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
+  useEffect(() => {
+    if (page) status.current?.focus()
+    else if (error) field.current?.focus()
+  }, [page, error])
   const ready = foldFoodSearch(query).replaceAll(' ', '').length >= 3
   const copied = new Map(
     foods.flatMap((f) =>
@@ -328,90 +459,98 @@ function CiqualCatalog({ foods, run }: { foods: FoodVersion[]; run: Run }) {
   }
 
   return (
-    <details className="w-entry">
-      <summary>Catalogue CIQUAL</summary>
-      <div className="w-stack">
-        <form
-          className="w-stack"
-          onSubmit={(event) => {
-            event.preventDefault()
-            void search(1)
-          }}
-        >
-          <label>
-            Nom ou catégorie CIQUAL (3 caractères minimum)
-            <input
-              type="search"
-              value={query}
-              maxLength={ciqualQueryMax}
-              autoComplete="off"
-              disabled={pending}
-              onChange={(event) => {
-                setQuery(event.target.value)
-                setPage(undefined)
-                setError('')
-              }}
-            />
-          </label>
-          <button type="submit" disabled={!ready || pending}>
-            Rechercher dans CIQUAL
-          </button>
-        </form>
-        <p>Allergènes non renseignés : composition à vérifier. Aucune garantie d’absence de traces.</p>
-        {pending && <p role="status">Recherche en cours…</p>}
-        {error && <p role="alert">{error}</p>}
-        {!pending && page && (
-          <>
-            <p role="status">
-              {page.result.edition === null
-                ? 'Aucune édition CIQUAL publiée.'
-                : page.result.items.length
-                  ? `Édition ${page.result.edition} · Page ${page.number}`
-                  : 'Aucun résultat dans CIQUAL.'}
-            </p>
-            {page.result.items.map((food) => (
-              <details key={food.id}>
-                <summary>
-                  {food.name} · {food.state}
-                </summary>
-                <p>{food.aisle}</p>
-                <FoodComposition food={food} />
-                <button
-                  type="button"
-                  disabled={copied.has(food.id)}
-                  onClick={() => run({ type: 'copyCiqual', catalogId: food.id })}
-                >
-                  {copied.get(food.id) === 'archived'
-                    ? 'Copie privée archivée'
-                    : copied.has(food.id)
-                      ? 'Copie déjà ajoutée'
-                      : 'Ajouter une copie privée'}
-                </button>
-              </details>
-            ))}
-            {page.result.capped && <p>Limite de résultats atteinte. Précisez votre recherche.</p>}
-            {(page.number > 1 || page.result.hasNext) && (
-              <div className="w-fields">
-                <button
-                  type="button"
-                  disabled={page.number === 1}
-                  onClick={() => void search(page.number - 1, page.result.edition ?? undefined)}
-                >
-                  Page précédente
-                </button>
-                <button
-                  type="button"
-                  disabled={!page.result.hasNext}
-                  onClick={() => void search(page.number + 1, page.result.edition ?? undefined)}
-                >
-                  Page suivante
-                </button>
-              </div>
-            )}
-          </>
-        )}
+    <section className="ciqual w-stack" aria-label="Catalogue CIQUAL">
+      <div className="w-between">
+        <h2>Catalogue CIQUAL</h2>
+        <button type="button" onClick={close}>
+          Retour à la bibliothèque
+        </button>
       </div>
-    </details>
+      <form
+        className="ciqual-search"
+        onSubmit={(event) => {
+          event.preventDefault()
+          void search(1)
+        }}
+      >
+        <label>
+          Nom ou catégorie CIQUAL (3 caractères minimum)
+          <input
+            type="search"
+            value={query}
+            ref={field}
+            maxLength={ciqualQueryMax}
+            autoComplete="off"
+            disabled={pending}
+            onChange={(event) => {
+              setQuery(event.target.value)
+              setPage(undefined)
+              setError('')
+            }}
+          />
+        </label>
+        <button className="primary" type="submit" disabled={!ready || pending}>
+          Rechercher dans CIQUAL
+        </button>
+      </form>
+      <p>Allergènes non renseignés : composition à vérifier. Aucune garantie d’absence de traces.</p>
+      {pending && <p role="status">Recherche en cours…</p>}
+      {error && <p role="alert">{error}</p>}
+      {!pending && page && (
+        <>
+          <p role="status" tabIndex={-1} ref={status}>
+            {page.result.edition === null
+              ? 'Aucune édition CIQUAL publiée.'
+              : page.result.items.length
+                ? `Édition ${page.result.edition} · Page ${page.number}`
+                : 'Aucun résultat dans CIQUAL.'}
+          </p>
+          {!!page.result.items.length && (
+            <div>
+              <div className="w-between ciqual-key">
+                <h3>Valeurs pour 100 g</h3>
+                <span>— : valeur non renseignée</span>
+              </div>
+              {page.result.items.map((food) => (
+                <ComparisonRow key={food.id} food={food}>
+                  <button
+                    type="button"
+                    aria-description={food.name}
+                    disabled={copied.has(food.id)}
+                    onClick={() => run({ type: 'copyCiqual', catalogId: food.id })}
+                  >
+                    {copied.get(food.id) === 'archived'
+                      ? 'Copie privée archivée'
+                      : copied.has(food.id)
+                        ? 'Copie déjà ajoutée'
+                        : 'Ajouter une copie privée'}
+                  </button>
+                </ComparisonRow>
+              ))}
+            </div>
+          )}
+          {page.result.capped && <p>Limite de résultats atteinte. Précisez votre recherche.</p>}
+          {(page.number > 1 || page.result.hasNext) && (
+            <div className="w-fields">
+              <button
+                type="button"
+                disabled={page.number === 1}
+                onClick={() => void search(page.number - 1, page.result.edition ?? undefined)}
+              >
+                Page précédente
+              </button>
+              <button
+                type="button"
+                disabled={!page.result.hasNext}
+                onClick={() => void search(page.number + 1, page.result.edition ?? undefined)}
+              >
+                Page suivante
+              </button>
+            </div>
+          )}
+        </>
+      )}
+    </section>
   )
 }
 
@@ -552,16 +691,22 @@ export function Library({ data, run }: { data: Workspace; run: Run }) {
   const [search, setSearch] = useState('')
   const [lines, setLines] = useState<Line[]>([])
   const [category, setCategory] = useState('Tout')
+  const [view, setView] = useState<'library' | 'compare' | 'ciqual'>('library')
+  const compareButton = useRef<HTMLButtonElement>(null)
+  const catalogButton = useRef<HTMLButtonElement>(null)
   const searchField = useRef<HTMLInputElement>(null)
   const foodForm = useRef<HTMLDetailsElement>(null)
   const barcodeField = useRef<HTMLInputElement>(null)
   const foodName = useRef<HTMLInputElement>(null)
-  const term = foldFoodSearch(search)
-  const matches = (s: string) => foldFoodSearch(s).includes(term)
+  const { matches, matchesFood } = foodFilter(search)
+  function closeView() {
+    const trigger = view === 'compare' ? compareButton : catalogButton
+    setView('library')
+    requestAnimationFrame(() => (trigger.current ?? searchField.current)?.focus())
+  }
   const barcode = /^[0-9]{1,32}$/.test(search.trim()) ? search.trim() : null
   const active = data.foods.filter((f) => f.status === 'active')
   const knownBarcode = barcode && active.some((f) => f.barcode === barcode)
-  const matchesFood = (f: FoodVersion) => matches([f.name, f.barcode, f.aisle, f.state].join(' '))
   const foods = active.filter(matchesFood)
   const archived = data.foods.filter((f) => f.status === 'archived' && matchesFood(f))
   if (knownBarcode) foods.sort((a, b) => Number(b.barcode === barcode) - Number(a.barcode === barcode))
@@ -575,49 +720,62 @@ export function Library({ data, run }: { data: Workspace; run: Run }) {
   }
   const total = counts.Aliments + counts.Recettes + counts.Favoris
   const categories: Record<string, number> = { Tout: total, ...counts }
+  const resultCount = categories[category] ?? 0
   const show = (name: string) => category === 'Tout' || category === name
   const empty = !data.foods.length && !data.recipes.length && !data.favorites.length
   return (
-    <div className="w-split w-library">
-      <section className="w-stack">
-        <label>
-          Rechercher dans vos aliments, recettes et favoris
-          <input
-            type="search"
-            ref={searchField}
-            placeholder="Nom, rayon ou code-barres"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-        </label>
-        {!empty && (
-          <div className="w-categories" role="group" aria-label="Filtrer la bibliothèque">
-            {Object.entries(categories).map(([name, count]) => (
-              <button
-                type="button"
-                key={name}
-                aria-pressed={category === name}
-                onClick={() => setCategory(name)}
-              >
-                {name} <span>{count}</span>
+    <>
+      {view === 'compare' && <FoodComparison foods={active} initialQuery={search} close={closeView} />}
+      {view === 'ciqual' && (
+        <CiqualCatalog foods={data.foods} run={run} initialQuery={search} close={closeView} />
+      )}
+      <div className="w-split w-library entry-sheet" hidden={view !== 'library'}>
+        <section className="w-stack">
+          <label>
+            Rechercher dans vos aliments, recettes et favoris
+            <input
+              type="search"
+              ref={searchField}
+              placeholder="Nom, rayon ou code-barres"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+          </label>
+          <div className="w-row">
+            <button type="button" ref={compareButton} onClick={() => setView('compare')}>
+              Comparer les aliments
+            </button>
+            {data.ciqualAvailable && (
+              <button type="button" ref={catalogButton} onClick={() => setView('ciqual')}>
+                Consulter le catalogue CIQUAL
               </button>
-            ))}
+            )}
           </div>
-        )}
-        {!empty && (
-          <div className="w-shortcuts">
-            <a href="#creer">Ajouter un aliment ou une recette</a>
-          </div>
-        )}
-        {empty ? (
-          <p>Votre bibliothèque est vide.</p>
-        ) : (
-          !categories[category] && (
-            <div className="w-between">
-              <p role="status">
-                Aucun résultat {category === 'Tout' ? 'dans votre bibliothèque' : 'dans cette catégorie'}.
-              </p>
+          {!empty && (
+            <div className="w-categories" role="group" aria-label="Filtrer la bibliothèque">
+              {Object.entries(categories).map(([name, count]) => (
+                <button
+                  type="button"
+                  key={name}
+                  aria-pressed={category === name}
+                  onClick={() => setCategory(name)}
+                >
+                  {name} <span>{count}</span>
+                </button>
+              ))}
+            </div>
+          )}
+          <div className="w-between entry-search-state">
+            <p role="status">
+              {empty
+                ? 'Votre bibliothèque est vide.'
+                : !resultCount
+                  ? `Aucun résultat ${category === 'Tout' ? 'dans votre bibliothèque' : 'dans cette catégorie'}.`
+                  : `${resultCount} résultat${resultCount > 1 ? 's' : ''}`}
+            </p>
+            {(search || category !== 'Tout') && (
               <button
+                className="quiet"
                 type="button"
                 onClick={() => {
                   setSearch('')
@@ -627,118 +785,120 @@ export function Library({ data, run }: { data: Workspace; run: Run }) {
               >
                 Effacer les filtres
               </button>
+            )}
+            <div className="w-shortcuts">
+              <a href="#creer">Ajouter un aliment ou une recette</a>
             </div>
-          )
-        )}
-        {barcode && !knownBarcode && (
-          <button
-            type="button"
-            onClick={() => {
-              if (!foodForm.current || !barcodeField.current) return
-              foodForm.current.open = true
-              barcodeField.current.value = barcode
-              foodName.current?.focus()
-            }}
-          >
-            Créer un aliment avec ce code-barres
-          </button>
-        )}
-      </section>
-      <section className="w-stack w-results">
-        {show('Favoris') && !!favorites.length && <h2>Favoris</h2>}
-        {show('Favoris') &&
-          favorites.map((f) => (
-            <div key={f.id}>
-              <strong>{f.name}</strong>
-              <p>{composition(data, f.lines)}</p>
-            </div>
-          ))}
-        {show('Recettes') && !!recipes.length && <h2>Recettes</h2>}
-        {show('Recettes') &&
-          recipes.map((r) => (
-            <details key={r.id}>
-              <summary>
-                {r.name} · {r.servings} part(s)
-              </summary>
-              <p>{composition(data, r.lines)}</p>
-              {inactive.has(`recipe:${r.id}`) && (
-                <p>
-                  Ingrédients retirés : créez une recette avec les fiches actives pour l’ajouter à un nouveau
-                  repas.
-                </p>
-              )}
-              <p>{r.instructions}</p>
-              <LibraryPhoto kind="recipe" id={r.id} name={r.name} />
-            </details>
-          ))}
-        {show('Aliments') && !!foods.length && <h2>Aliments</h2>}
-        {show('Aliments') && foods.map((food) => <FoodCard key={food.id} food={food} run={run} />)}
-        {show('Aliments') && !!archived.length && (
-          <details className="w-entry">
-            <summary>Aliments archivés</summary>
-            {archived.map((food) => (
-              <FoodCard key={food.id} food={food} run={run} />
-            ))}
-          </details>
-        )}
-      </section>
-      <section className="w-panel w-stack">
-        <h2 id="creer" tabIndex={-1}>
-          Enrichir la bibliothèque
-        </h2>
-        <CiqualCatalog foods={data.foods} run={run} />
-        <details ref={foodForm}>
-          <summary>Nouvel aliment</summary>
-          <FoodForm run={run} nameRef={foodName} barcodeRef={barcodeField} />
-        </details>
-        <details>
-          <summary>Nouvelle recette</summary>
-          <form
-            className="w-stack"
-            onSubmit={submit((get, form) => {
-              run(
-                {
-                  type: 'recipe',
-                  recipe: {
-                    name: get('name'),
-                    servings: decimal(get('servings')),
-                    instructions: get('instructions'),
-                    lines: clean(lines),
-                    ...(get('yield') ? { yieldG: decimal(get('yield')) } : {}),
-                  },
-                },
-                () => {
-                  form.reset()
-                  setLines([])
-                },
-              )
-            })}
-          >
-            <label>
-              Nom
-              <input required name="name" />
-            </label>
-            <div className="w-fields">
-              <label>
-                Parts
-                <input {...numeric} required name="servings" />
-              </label>
-              <label>
-                Poids final (g)
-                <input {...numeric} name="yield" />
-              </label>
-            </div>
-            <Lines data={data} lines={lines} change={setLines} foodOnly />
-            <label>
-              Préparation
-              <textarea name="instructions" />
-            </label>
-            <button className="primary" disabled={!lines.length}>
-              Créer la recette
+          </div>
+          {barcode && !knownBarcode && (
+            <button
+              type="button"
+              onClick={() => {
+                if (!foodForm.current || !barcodeField.current) return
+                foodForm.current.open = true
+                barcodeField.current.value = barcode
+                foodName.current?.focus()
+              }}
+            >
+              Créer un aliment avec ce code-barres
             </button>
-          </form>
-        </details>
-      </section>
-    </div>
+          )}
+        </section>
+        <section className="w-stack w-results">
+          {show('Favoris') && !!favorites.length && <h2>Favoris</h2>}
+          {show('Favoris') &&
+            favorites.map((f) => (
+              <div key={f.id}>
+                <strong>{f.name}</strong>
+                <p>{composition(data, f.lines)}</p>
+              </div>
+            ))}
+          {show('Recettes') && !!recipes.length && <h2>Recettes</h2>}
+          {show('Recettes') &&
+            recipes.map((r) => (
+              <details key={r.id}>
+                <summary>
+                  {r.name} · {r.servings} part{Number(r.servings) > 1 ? 's' : ''}
+                </summary>
+                <p>{composition(data, r.lines)}</p>
+                {inactive.has(`recipe:${r.id}`) && (
+                  <p>
+                    Ingrédients retirés : créez une recette avec les fiches actives pour l’ajouter à un
+                    nouveau repas.
+                  </p>
+                )}
+                <p>{r.instructions}</p>
+                <LibraryPhoto kind="recipe" id={r.id} name={r.name} />
+              </details>
+            ))}
+          {show('Aliments') && !!foods.length && <h2>Aliments</h2>}
+          {show('Aliments') && foods.map((food) => <FoodCard key={food.id} food={food} run={run} />)}
+          {show('Aliments') && !!archived.length && (
+            <details className="w-entry">
+              <summary>Aliments archivés</summary>
+              {archived.map((food) => (
+                <FoodCard key={food.id} food={food} run={run} />
+              ))}
+            </details>
+          )}
+        </section>
+        <section className="w-panel w-stack">
+          <h2 id="creer" tabIndex={-1}>
+            Enrichir la bibliothèque
+          </h2>
+          <details ref={foodForm}>
+            <summary>Nouvel aliment</summary>
+            <FoodForm run={run} nameRef={foodName} barcodeRef={barcodeField} />
+          </details>
+          <details>
+            <summary>Nouvelle recette</summary>
+            <form
+              className="w-stack"
+              onSubmit={submit((get, form) => {
+                run(
+                  {
+                    type: 'recipe',
+                    recipe: {
+                      name: get('name'),
+                      servings: decimal(get('servings')),
+                      instructions: get('instructions'),
+                      lines: clean(lines),
+                      ...(get('yield') ? { yieldG: decimal(get('yield')) } : {}),
+                    },
+                  },
+                  () => {
+                    form.reset()
+                    setLines([])
+                  },
+                )
+              })}
+            >
+              <label>
+                Nom
+                <input required name="name" />
+              </label>
+              <div className="w-fields">
+                <label>
+                  Parts
+                  <input {...numeric} required name="servings" />
+                </label>
+                <label>
+                  Poids final (g)
+                  <input {...numeric} name="yield" />
+                </label>
+              </div>
+              <Lines data={data} lines={lines} change={setLines} foodOnly />
+              <label>
+                Préparation
+                <textarea name="instructions" />
+              </label>
+              <button className="primary" disabled={!lines.length}>
+                Créer la recette
+              </button>
+            </form>
+          </details>
+        </section>
+      </div>
+    </>
   )
 }

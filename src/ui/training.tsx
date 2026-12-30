@@ -99,19 +99,12 @@ function PlanFields({ plan }: { plan?: TrainingPlan | undefined }) {
           Sport <input name="sport" required maxLength={120} defaultValue={plan?.sport} />
         </label>
         <label>
-          Type de séance <input name="sessionType" maxLength={120} defaultValue={plan?.sessionType} />
-        </label>
-        <label>
           Durée prévue (min){' '}
           <input name="minutes" type="number" required min="1" max="1440" defaultValue={plan?.minutes} />
         </label>
         <label>
           Distance prévue (km){' '}
           <input name="distanceKm" {...numeric} maxLength={24} defaultValue={plan?.distanceKm} />
-        </label>
-        <label>
-          Dénivelé positif prévu (m){' '}
-          <input name="elevationM" type="number" min="0" max="100000" defaultValue={plan?.elevationM} />
         </label>
         <label>
           <span id={intensityLabel}>Intensité prévue</span>{' '}
@@ -131,17 +124,33 @@ function PlanFields({ plan }: { plan?: TrainingPlan | undefined }) {
           Répétitions par série{' '}
           <input name="reps" type="number" min="1" max="1000" defaultValue={plan?.reps} />
         </label>
-        <label>
-          Récupération (s){' '}
-          <input
-            name="recoverySeconds"
-            type="number"
-            min="0"
-            max="86400"
-            defaultValue={plan?.recoverySeconds}
-          />
-        </label>
       </div>
+      <details
+        open={Boolean(
+          plan?.sessionType || plan?.elevationM !== undefined || plan?.recoverySeconds !== undefined,
+        )}
+      >
+        <summary>Type de séance, dénivelé et récupération</summary>
+        <div className="w-fields">
+          <label>
+            Type de séance <input name="sessionType" maxLength={120} defaultValue={plan?.sessionType} />
+          </label>
+          <label>
+            Dénivelé positif prévu (m){' '}
+            <input name="elevationM" type="number" min="0" max="100000" defaultValue={plan?.elevationM} />
+          </label>
+          <label>
+            Récupération (s){' '}
+            <input
+              name="recoverySeconds"
+              type="number"
+              min="0"
+              max="86400"
+              defaultValue={plan?.recoverySeconds}
+            />
+          </label>
+        </div>
+      </details>
     </>
   )
 }
@@ -230,7 +239,7 @@ function SessionForm({
         )
       })}
     >
-      <h2 ref={heading} tabIndex={-1}>
+      <h2 id="seance" ref={heading} tabIndex={-1}>
         {edit ? 'Modifier la séance' : 'Nouvelle séance'}
       </h2>
       <label>
@@ -276,7 +285,7 @@ function SessionForm({
       )}
       {real && (
         <>
-          <h3>Réalisé</h3>
+          <h3 className="w-entry">Réalisé</h3>
           <div className="w-fields">
             <label>
               Durée réelle (min){' '}
@@ -414,12 +423,22 @@ export function TrainingActivities({
     (session) => session.profileId === profile.id && session.date === date,
   )
   return (
-    <div className="w-split">
+    <div className={sessions.length ? 'w-split entry-sheet' : 'w-stack training-start'}>
       <section className="w-stack">
-        <h2>
-          {profile.name} · {pretty(date)}
-        </h2>
-        {!sessions.length && <p>Aucune séance ce jour.</p>}
+        {!closed && sessions.length > 0 && (
+          <div className="w-shortcuts">
+            <a href="#seance">{form.edit ? 'Modifier la séance' : 'Nouvelle séance'}</a>
+          </div>
+        )}
+        {sessions.length ? (
+          <h2>
+            {profile.name} · {pretty(date)}
+          </h2>
+        ) : (
+          <p>
+            Aucune séance pour {profile.name} le {pretty(date)}.
+          </p>
+        )}
         {sessions.map((session) => {
           const history = details?.history[session.id] ?? []
           const current = history.find(({ version }) => session.version === version) ?? session
@@ -428,7 +447,8 @@ export function TrainingActivities({
           return (
             <article key={session.id} className="w-entry w-stack">
               <h3>
-                {session.time} · {session.name} · {states[session.status]}
+                <time dateTime={`${session.date}T${session.time}`}>{session.time}</time> · {session.name} ·{' '}
+                <span className="entry-state">{states[session.status]}</span>
               </h3>
               <SessionMetrics session={current} />
               {context && (context.previous || context.next) && (
@@ -475,7 +495,7 @@ export function TrainingActivities({
               {history.length > 1 && (
                 <details>
                   <summary>Historique des modifications</summary>
-                  <ol>
+                  <ol className="entry-revisions">
                     {history.map((revision) => (
                       <li key={revision.version}>
                         <strong>

@@ -69,6 +69,7 @@ export function AssistedTargets({
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
   const previewHeading = useRef<HTMLHeadingElement>(null)
+  const inputs = useRef<HTMLLegendElement>(null)
   const sessions = training.filter(
     (t) => t.profileId === profile.id && t.date === date && t.targetModel && t.status !== 'cancelled',
   )
@@ -151,7 +152,9 @@ export function AssistedTargets({
                   confirmées et leur méthode de calcul sont conservées.
                 </p>
                 <fieldset className="w-stack" disabled={pending}>
-                  <legend>Entrées du calcul</legend>
+                  <legend tabIndex={-1} ref={inputs}>
+                    Mesures et activité
+                  </legend>
                   <div className="w-fields">
                     <label>
                       Âge au jour choisi (ans) <input name="age" type="number" min="18" max="120" required />
@@ -242,12 +245,15 @@ export function AssistedTargets({
         {pending && <p role="status">Calcul en cours…</p>}
         {error && <p role="alert">{error}</p>}
         {review && (
-          <section className="w-stack">
+          <section className="w-stack entry-review">
             <h3 ref={previewHeading} tabIndex={-1}>
               {review.proposal.proposed.length
                 ? `Objectifs proposés à partir du ${pretty(date)}`
                 : 'Estimation de repos'}
             </h3>
+            <p>
+              <strong>{fmt(review.proposal.restingKcal)} kcal/j au repos</strong>
+            </p>
             {Object.keys(review.proposal.targets).length > 0 && (
               <ul>
                 {nutrients.map((n) => {
@@ -274,7 +280,7 @@ export function AssistedTargets({
             {review.proposal.warnings.map((message) => (
               <p key={message}>{message}</p>
             ))}
-            <details open>
+            <details>
               <summary>Pourquoi cet objectif ?</summary>
               <div className="w-stack">
                 <p>
@@ -285,8 +291,7 @@ export function AssistedTargets({
                   {fmt(review.proposal.weight.kg)} kg (
                   {review.input.weight.source === 'journal' ? 'journal' : 'saisie'},{' '}
                   {pretty(review.proposal.weight.date)} {review.proposal.weight.date.slice(0, 4)}) ·{' '}
-                  {fmt(review.input.heightCm)} cm · {review.input.age} ans →{' '}
-                  {fmt(review.proposal.restingKcal)} kcal/j au repos.
+                  {fmt(review.input.heightCm)} cm · {review.input.age} ans.
                 </p>
                 {review.input.activityFactor && (
                   <p>
@@ -336,7 +341,13 @@ export function AssistedTargets({
               </p>
             )}
             <div className="w-fields">
-              <button type="button" onClick={() => setReview(undefined)}>
+              <button
+                type="button"
+                onClick={() => {
+                  setReview(undefined)
+                  requestAnimationFrame(() => inputs.current?.focus())
+                }}
+              >
                 Modifier ou recalculer
               </button>
               {review.proposal.proposed.length > 0 && (

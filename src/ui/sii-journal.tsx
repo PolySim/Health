@@ -177,10 +177,31 @@ export function SiiJournal({
     )
   const records = observations.filter((entry) => entry.profileId === profileId && entry.date === date)
   return (
-    <div className="w-split">
+    <div className="w-split entry-sheet">
+      <section className="w-stack" aria-label="Observations du jour">
+        <h2>
+          {profile.name} · {pretty(date)}
+        </h2>
+        {records.length ? (
+          <>
+            {timezone && (
+              <div className="w-shortcuts">
+                <a href="#observation">Nouvelle observation</a>
+              </div>
+            )}
+            {records.map((entry) => (
+              <SiiHistoryEntry key={entry.id} entry={entry} />
+            ))}
+          </>
+        ) : (
+          <p>Aucune observation ce jour.</p>
+        )}
+      </section>
       {timezone ? (
         <section className="w-panel w-stack">
-          <h2>Nouvelle observation</h2>
+          <h2 id="observation" tabIndex={-1}>
+            Nouvelle observation
+          </h2>
           <p>
             Tous les symptômes sont facultatifs. Ce journal ne fournit ni diagnostic ni conseil de traitement.
           </p>
@@ -227,39 +248,35 @@ export function SiiJournal({
                 ))}
               </Select>
             </label>
-            {siiBooleanFields.map((field) => (
-              <label key={field}>
-                {labels[field]}
-                <Select name={field} aria-label={labels[field]}>
-                  <Choice value="">Non renseigné</Choice>
-                  <Choice value="yes">Oui</Choice>
-                  <Choice value="no">Non</Choice>
-                </Select>
-              </label>
-            ))}
-            {siiTextFields.map((field) => (
-              <label key={field}>
-                {labels[field]}
-                <textarea name={field} rows={2} maxLength={4000} />
-              </label>
-            ))}
+            <div className="w-fields">
+              {siiBooleanFields.map((field) => (
+                <label key={field}>
+                  {labels[field]}
+                  <Select name={field} aria-label={labels[field]}>
+                    <Choice value="">Non renseigné</Choice>
+                    <Choice value="yes">Oui</Choice>
+                    <Choice value="no">Non</Choice>
+                  </Select>
+                </label>
+              ))}
+            </div>
+            <div className="w-fields">
+              {siiTextFields.map((field) => (
+                <label key={field}>
+                  {labels[field]}
+                  <textarea name={field} rows={2} maxLength={4000} />
+                </label>
+              ))}
+            </div>
             {error && <p role="alert">{error}</p>}
             <button className="primary">Enregistrer l’observation SII</button>
           </form>
         </section>
       ) : timezone === null ? (
         <p role="alert">{siiTimezoneUnavailable}</p>
-      ) : null}
-      <section className="w-stack" aria-label="Observations du jour">
-        <h2>
-          {profile.name} · {pretty(date)}
-        </h2>
-        {records.length ? (
-          records.map((entry) => <SiiHistoryEntry key={entry.id} entry={entry} />)
-        ) : (
-          <p>Aucune observation ce jour. Vous pouvez en ajouter une à l’heure de votre choix.</p>
-        )}
-      </section>
+      ) : (
+        <p role="status">Chargement du fuseau horaire…</p>
+      )}
     </div>
   )
 }

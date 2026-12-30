@@ -174,9 +174,14 @@ async function transaction<T>(
 
 type Household = { self_created: boolean; demo_loaded: boolean }
 const household = (db: PoolClient, owner: string) =>
-  first<Household>(db, 'SELECT self_created, demo_loaded FROM public.cadence_households WHERE owner_id=$1', [
-    owner,
-  ])
+  first<Household & { ciqual_available: boolean }>(
+    db,
+    `SELECT self_created, demo_loaded,
+    current_setting('log_parameter_max_length') = '0'
+      AND coalesce(has_table_privilege(to_regclass('public.ciqual_current'), 'SELECT'), false) AS ciqual_available
+    FROM public.cadence_households WHERE owner_id=$1`,
+    [owner],
+  )
 
 // Toutes les mutations domaine d'un même compte (y compris l'acceptation publique)
 // partagent ce verrou. La réévaluation d'un aperçu et les écritures sont indissociables.
@@ -927,6 +932,7 @@ export async function getWorkspace(userId: string, view: View): Promise<Workspac
       ...(calendarSeries && { calendarSeries }),
       ...(details && { trainingDetails: details }),
       shopping: calendarMode ? [] : buildShopping(meals, catalog, states, original),
+      ...(flags?.ciqual_available && { ciqualAvailable: true }),
       demoAvailable: demoEnabled() && profiles.length === 0 && !flags?.demo_loaded && !flags?.self_created,
     }
   })

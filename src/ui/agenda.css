@@ -1,0 +1,272 @@
+.workspace .agenda {
+  container: agenda / inline-size;
+  background: white;
+  color: var(--ink);
+  gap: 16px;
+  --rule: 1px solid var(--line);
+
+  & :is(button, input:not([type='checkbox'])) {
+    border-radius: 6px;
+  }
+  & .ag-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  & .ag-tools {
+    display: grid;
+    align-items: end;
+    grid-template-columns: 9rem 13rem 1fr;
+    gap: 8px 16px;
+  }
+  & .ag-tools fieldset {
+    justify-content: flex-end;
+    gap: 0 16px;
+  }
+  & .ag-title h2 {
+    flex: 1 1 24rem;
+    font:
+      normal clamp(1.45rem, 3cqi, 2rem)/1.2 Georgia,
+      serif;
+    scroll-margin: 96px;
+  }
+  & .ag-title h2::first-letter {
+    text-transform: uppercase;
+  }
+  & .ag-grid {
+    border-block: var(--rule);
+  }
+  & .ag-grid :is(.ag-date, .ag-add, .ag-event, .ag-shift) {
+    padding: 4px;
+    border: 0;
+  }
+  & .ag-grid button:focus-visible {
+    outline-offset: -3px;
+  }
+  & .ag-date time {
+    font:
+      normal 1.8rem/1.1 Georgia,
+      serif;
+  }
+  & .ag-date[aria-current] time {
+    text-decoration: underline;
+    text-underline-offset: 4px;
+    text-decoration-thickness: 2px;
+    color: var(--accent);
+  }
+  & .ag-line[data-active='true'],
+  & .ag-month .ag-date[aria-current] {
+    background: var(--tint);
+  }
+  & .ag-columns,
+  & .ag-week .ag-line {
+    display: grid;
+    grid-template-columns: 9rem repeat(3, minmax(0, 1fr)) 3.25rem;
+  }
+  & .ag-columns,
+  & .ag-month > span {
+    font-size: 0.82rem;
+    color: var(--muted);
+    font-weight: 600;
+    padding-block: 9px;
+  }
+  & .ag-columns span {
+    padding-inline: 12px;
+  }
+  & .ag-week .ag-line,
+  & .ag-day article + article {
+    border-top: var(--rule);
+  }
+  & .ag-week .ag-date {
+    justify-content: start;
+    min-height: 64px;
+    color: var(--ink);
+    font-size: 0.86rem;
+  }
+  & .ag-week .ag-date time {
+    width: 2.2rem;
+    flex: none;
+  }
+  & .ag-add {
+    grid-column: -2;
+    grid-row: 1;
+    place-self: center;
+    width: 44px;
+  }
+  & .ag-week .ag-slot {
+    border-inline-start: var(--rule);
+    padding: 4px;
+  }
+  & article {
+    display: flex;
+    align-items: center;
+  }
+  & .ag-grid .ag-event {
+    flex: 1;
+    display: grid;
+    text-align: left;
+    justify-content: stretch;
+    align-items: center;
+    padding: 10px 8px;
+    color: var(--ink);
+    gap: 3px;
+  }
+  & .ag-event time {
+    display: flex;
+    align-items: center;
+    color: var(--accent);
+    font-size: 0.84rem;
+    gap: 6px;
+  }
+  & article svg {
+    width: 16px;
+    height: 16px;
+  }
+  & .ag-event > span {
+    font-weight: 450;
+    color: var(--muted);
+    font-size: 0.83rem;
+  }
+  & .ag-shift {
+    min-width: 44px;
+    font-size: 0.84rem;
+  }
+  & .ag-week .ag-shift {
+    font-size: 0;
+    gap: 0;
+  }
+  & .ag-day .ag-event {
+    grid-template-columns: 6rem 1fr 1fr;
+    min-height: 72px;
+  }
+  & .ag-day p {
+    padding-block: 24px;
+  }
+  & .ag-move {
+    grid-column: 1 / -1;
+    padding: 14px;
+    border-top: var(--rule);
+    background: white;
+  }
+  & .ag-move > .w-row {
+    align-items: end;
+  }
+  & .ag-move h3 {
+    scroll-margin: 100px;
+  }
+  & .ag-move > button {
+    justify-self: start;
+  }
+  & .ag-month,
+  & .ag-targets {
+    display: grid;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    text-align: center;
+  }
+  & .ag-month .ag-date {
+    justify-content: start;
+    align-items: start;
+    flex-direction: column;
+    text-align: left;
+    padding: 8px;
+    gap: 4px;
+    border-radius: 0;
+    border-top: var(--rule);
+    border-inline-start: var(--rule);
+    min-height: 110px;
+    color: var(--ink);
+  }
+  & .ag-month .ag-date time,
+  & .ag-targets time {
+    font-size: 1.35rem;
+  }
+  & .ag-month .ag-date span {
+    width: 100%;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: var(--accent);
+    font-size: 0.8rem;
+  }
+  & .ag-month small {
+    display: none;
+  }
+  & .ag-targets .ag-date {
+    flex-direction: column;
+    padding-block: 10px;
+    font-size: 0.8rem;
+  }
+  & > details.w-entry {
+    padding: 0;
+    border: none;
+  }
+  & > details + details {
+    margin-top: -12px;
+  }
+  & > details[open] + details {
+    margin-top: 0;
+    border-top: var(--rule);
+  }
+}
+
+@container agenda (width < 46rem) {
+  .workspace .agenda {
+    & .ag-tools {
+      grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr);
+      gap: 4px 8px;
+    }
+    & .ag-tools fieldset {
+      grid-column: 1 / -1;
+      justify-content: start;
+    }
+    & .ag-tools label {
+      font-size: 0.83rem;
+    }
+    & .ag-tools .c-trigger {
+      padding-inline: 6px;
+      gap: 3px;
+    }
+    & .ag-columns,
+    & .ag-week .ag-slot:empty,
+    & .ag-month .ag-date span {
+      display: none;
+    }
+    & .ag-week .ag-line {
+      grid-template-columns: 4rem 1fr 44px;
+      align-content: start;
+    }
+    & .ag-week .ag-slot {
+      grid-column: 2;
+      border: 0;
+      padding: 0;
+    }
+    & .ag-week .ag-date {
+      flex-direction: column;
+      gap: 3px;
+      font-size: 0.72rem;
+      justify-content: center;
+      align-self: start;
+    }
+    & .ag-day .ag-event {
+      grid-template-columns: 1fr;
+    }
+    & .ag-month .ag-date {
+      padding: 6px 0;
+      align-items: center;
+      min-height: 62px;
+    }
+    & .ag-month small {
+      display: block;
+      color: var(--accent);
+    }
+    & .ag-move {
+      padding-inline: 0;
+    }
+    & .ag-move label {
+      width: 100%;
+    }
+  }
+}

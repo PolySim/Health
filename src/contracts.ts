@@ -337,6 +337,7 @@ export type Workspace = {
   shopping: ShoppingItem[]
   leftovers: LeftoverBatch[]
   demoAvailable: boolean
+  ciqualAvailable?: boolean
   calendarSeries?: string[]
   trainingDetails?: {
     profileId: string

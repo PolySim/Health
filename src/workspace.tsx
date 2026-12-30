@@ -134,6 +134,28 @@ function Workspace({ data, view, page, go, send, account, signOut, settingsExtra
         <fieldset disabled={busy} className="w-shell">
           <aside className="w-rail" data-start={!people.length}>
             <Brand />
+            {!!people.length && (
+              <label className="w-person">
+                <span aria-hidden="true" style={{ backgroundColor: profile?.color }} />
+                <Select
+                  aria-label="Profil actif"
+                  value={profile?.id ?? ''}
+                  onValueChange={(nextValue) => {
+                    setSource(undefined)
+                    setNotice(undefined)
+                    navigate(page, { profileId: nextValue })
+                  }}
+                >
+                  {!profile && <Choice value="">Choisir un profil</Choice>}
+                  {people.map((p) => (
+                    <Choice key={p.id} value={p.id}>
+                      {p.name}
+                    </Choice>
+                  ))}
+                </Select>
+              </label>
+            )}
+
             <nav className="w-nav" aria-label="Navigation principale">
               {links.slice(0, 5).map(link)}
             </nav>
@@ -168,68 +190,64 @@ function Workspace({ data, view, page, go, send, account, signOut, settingsExtra
               )}
             </div>
             <header className={`w-between w-context${screen === 'journal' ? ' w-sii-context' : ''}`}>
-              {!!people.length && (
-                <label className="w-person">
-                  <span aria-hidden="true" style={{ backgroundColor: profile?.color }} />
-                  <Select
-                    aria-label="Profil actif"
-                    value={profile?.id ?? ''}
-                    onValueChange={(nextValue) => {
-                      setSource(undefined)
-                      setNotice(undefined)
-                      navigate(page, { profileId: nextValue })
-                    }}
-                  >
-                    {!profile && <Choice value="">Choisir un profil</Choice>}
-                    {people.map((p) => (
-                      <Choice key={p.id} value={p.id}>
-                        {p.name}
-                      </Choice>
-                    ))}
-                  </Select>
-                </label>
-              )}
+              <h1 ref={heading} tabIndex={-1}>
+                {!people.length && !data.profiles.length
+                  ? 'Bienvenue dans votre foyer'
+                  : screen === 'add'
+                    ? 'Ajouter un repas'
+                    : screen === 'today' && profile
+                      ? new Intl.DateTimeFormat('fr-FR', {
+                          weekday: 'long',
+                          day: 'numeric',
+                          month: 'long',
+                          timeZone: 'UTC',
+                        }).format(new Date(date + 'T12:00Z'))
+                      : title}
+              </h1>
               {profile && !['library', 'add'].includes(screen) && (
-                <div className="w-dates">
-                  <button
-                    aria-label={`${calendarLabel} ${mode === 'week' ? 'précédente' : 'précédent'}`}
-                    disabled={!previous}
-                    onClick={() => previous && navigate(page, { date: previous })}
-                  >
-                    <ChevronLeft />
-                  </button>
-                  <DateField
-                    aria-label="Date active"
+                <div className="w-date-tools">
+                  {screen === 'calendar' && (
+                    <button
+                      className="quiet"
+                      aria-label="Revenir à la date du jour"
+                      onClick={() =>
+                        navigate(page, {
+                          date: new Intl.DateTimeFormat('sv-SE', { timeZone: profile.timezone }).format(
+                            new Date(),
+                          ),
+                        })
+                      }
+                    >
+                      Aujourd’hui
+                    </button>
+                  )}
+                  <div className="w-dates">
+                    <button
+                      aria-label={`${calendarLabel} ${mode === 'week' ? 'précédente' : 'précédent'}`}
+                      disabled={!previous}
+                      onClick={() => previous && navigate(page, { date: previous })}
+                    >
+                      <ChevronLeft />
+                    </button>
+                    <DateField
+                      aria-label="Date active"
 
-                    value={date}
-                    onValueChange={(nextValue) => {
-                      if (nextValue) navigate(page, { date: nextValue })
-                    }}
-                  />
-                  <button
-                    aria-label={`${calendarLabel} ${mode === 'week' ? 'suivante' : 'suivant'}`}
-                    disabled={!next}
-                    onClick={() => next && navigate(page, { date: next })}
-                  >
-                    <ChevronRight />
-                  </button>
+                      value={date}
+                      onValueChange={(nextValue) => {
+                        if (nextValue) navigate(page, { date: nextValue })
+                      }}
+                    />
+                    <button
+                      aria-label={`${calendarLabel} ${mode === 'week' ? 'suivante' : 'suivant'}`}
+                      disabled={!next}
+                      onClick={() => next && navigate(page, { date: next })}
+                    >
+                      <ChevronRight />
+                    </button>
+                  </div>
                 </div>
               )}
             </header>
-            <h1 ref={heading} tabIndex={-1}>
-              {!people.length && !data.profiles.length
-                ? 'Bienvenue dans votre foyer'
-                : screen === 'add'
-                  ? 'Ajouter un repas'
-                  : screen === 'today' && profile
-                    ? new Intl.DateTimeFormat('fr-FR', {
-                        weekday: 'long',
-                        day: 'numeric',
-                        month: 'long',
-                        timeZone: 'UTC',
-                      }).format(new Date(date + 'T12:00Z'))
-                    : title}
-            </h1>
             <div aria-busy={busy} key={[page, profile?.id, focusDate].join(':')}>
               {!context || screen === 'settings' ? (
                 <>

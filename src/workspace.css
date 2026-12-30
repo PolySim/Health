@@ -27,11 +27,8 @@ body:has(.workspace) {
     text-wrap: balance;
   }
   & h1 {
-    font-size: clamp(2.1rem, 4vw, 3.55rem);
-    font-weight: 680;
-    line-height: 1.15;
-    letter-spacing: -0.036em;
-    margin: 22px 0 34px;
+    font: normal clamp(2rem, 3.25vw, 2.85rem)/1.12 var(--serif);
+    letter-spacing: -0.032em;
     text-wrap: balance;
     outline: none;
   }
@@ -39,7 +36,7 @@ body:has(.workspace) {
     text-transform: uppercase;
   }
   & h2 {
-    font-size: 1.48rem;
+    font-size: 1.25rem;
     font-weight: 660;
     letter-spacing: -0.025em;
     line-height: 1.25;
@@ -68,7 +65,7 @@ body:has(.workspace) {
     color: var(--ink);
     background: var(--surface);
     padding: 9px 11px;
-    border-radius: 8px;
+    border-radius: 6px;
     font: inherit;
     font-size: 1rem;
     line-height: 1.3;
@@ -234,46 +231,66 @@ body:has(.workspace) {
 
   & .w-shell {
     display: block;
+    --rail: clamp(196px, 17vw, 248px);
+    padding-left: var(--rail);
   }
   & .w-rail {
+    position: fixed;
+    inset: 0 auto 0 0;
+    width: var(--rail);
+    overflow-y: auto;
     display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 14px;
-    background: white;
-    border-bottom: 1px solid var(--line);
-    padding: 14px max(3%, (100% - 1350px)/2);
+    flex-direction: column;
+    gap: 22px;
+    background: #f3f6f1;
+    border-right: 1px solid var(--line);
+    padding: 32px 16px 16px;
   }
   & .brand {
-    flex: none;
+    padding-left: 8px;
+    color: var(--deep);
   }
   & .brand svg {
-    width: 34px;
-    height: 28px;
+    width: 30px;
+    height: 30px;
   }
-  & nav,
+  & :where(.w-rail) > nav,
   & .w-account {
     display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  & .w-tools,
+  & .w-account {
+    border-top: 1px solid var(--line);
+    padding-top: 16px;
+  }
+  & .w-account {
+    margin-top: auto;
+    flex-direction: row;
     align-items: center;
-    gap: 2px;
+    justify-content: space-between;
+    padding-left: 10px;
   }
   & .w-rail button {
     border: 0;
     color: var(--muted);
-    gap: 6px;
+    gap: 12px;
     padding: 10px;
-    font-weight: 600;
+    justify-content: flex-start;
+    font-weight: 550;
   }
-  & .w-rail button[aria-current] {
+  & .w-rail nav button[aria-current] {
     color: var(--deep);
-    background: var(--tint);
-    font-weight: 750;
+    background: #dbe9df;
+    font-weight: 700;
   }
-  & .w-nav button:nth-child(3) {
+  & .w-rail .w-nav button:nth-child(3) {
     background: var(--accent);
     color: white;
-    margin-inline: 4px;
+    margin-block: 6px;
   }
+
   & .w-nav button:nth-child(3):enabled:hover {
     background: var(--deep);
   }
@@ -316,26 +333,28 @@ body:has(.workspace) {
   }
   & main {
     width: 100%;
-    max-width: 1270px;
+    max-width: 1380px;
     margin: 0 auto;
-    padding: 24px 4% 80px;
-  }
-  & .w-context:empty {
-    display: none;
+    padding: clamp(24px, 3vw, 48px) clamp(24px, 3.6vw, 64px) 80px;
   }
   & .w-context {
     border-bottom: 1px solid var(--line);
-    padding-bottom: 18px;
+    padding-bottom: 20px;
+    margin-bottom: 28px;
   }
   & .w-person {
     display: flex;
     align-items: center;
     gap: 4px;
+    padding-left: 10px;
     max-width: 100%;
   }
+  & .w-person .c-select {
+    flex: 1;
+  }
   & .w-person > span:first-child {
-    width: 15px;
-    height: 15px;
+    width: 10px;
+    height: 10px;
     flex: none;
     border-radius: 50%;
     border: 1px solid #193c3455;
@@ -344,6 +363,16 @@ body:has(.workspace) {
     border: 0;
     font-weight: 650;
     background: transparent;
+  }
+  & .w-date-tools {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  & .w-date-tools .quiet {
+    padding-inline: 4px;
+    font-size: 0.86rem;
   }
   & .w-dates {
     background: white;
@@ -371,9 +400,8 @@ body:has(.workspace) {
   }
 
   & .w-panel {
-    padding: 26px;
-    background: #eff2f8;
-    border-radius: 14px;
+    padding: 20px 0;
+    border-top: 1px solid var(--line);
   }
   & .w-first {
     max-width: 38rem;
@@ -382,7 +410,7 @@ body:has(.workspace) {
     grid-template-columns: 2fr 1fr;
   }
   & .w-account-name {
-    display: none;
+    margin-bottom: 20px;
   }
   & .w-privacy {
     margin-top: 48px;
@@ -406,8 +434,7 @@ body:has(.workspace) {
     color: #89340b;
     padding: 12px;
   }
-  & .w-meal time,
-  & .w-day article time {
+  & .w-meal time {
     background: var(--tint);
     color: var(--deep);
     padding: 4px 8px;
@@ -421,118 +448,13 @@ body:has(.workspace) {
     color: var(--muted);
     font-size: 0.9rem;
   }
-  & .w-agenda > fieldset.w-row {
-    align-items: center;
-    column-gap: 18px;
-  }
-  & .w-agenda > fieldset.w-row legend {
-    float: left;
-    margin-right: 18px;
-    font-size: 0.9rem;
-    color: var(--muted);
-    line-height: 44px;
-  }
-  & .w-period {
-    display: grid;
-    grid-template-columns: repeat(7, minmax(0, 1fr));
-    gap: 4px;
-    text-align: center;
-    font-variant-numeric: tabular-nums;
-  }
-  & .w-period > span {
-    color: var(--muted);
-    font-size: 0.84rem;
-    font-weight: 650;
-    padding-bottom: 4px;
-  }
-  & .w-period button {
-    background: white;
-    border-color: var(--line);
-    color: var(--ink);
-    justify-content: space-between;
-    padding-inline: 12px;
-    font-size: 1rem;
-    min-height: 50px;
-  }
-  & .w-period button:enabled:hover {
-    background: var(--tint);
-  }
-  & .w-period small {
-    color: var(--accent);
-    font-weight: 650;
-  }
-  & .w-period button[aria-current] {
-    background: var(--accent);
-    color: white;
-    border-color: var(--accent);
-  }
-  & .w-period button[aria-current]:enabled:hover {
-    background: var(--deep);
-  }
-  & .w-period button[aria-current] small {
-    color: white;
-  }
-  & .w-day {
-    padding-bottom: 10px;
-  }
-  & .w-day h3 time {
-    display: block;
-    font: 700 1.3rem var(--display);
-    color: var(--ink);
-  }
-  & .w-day h3 time:first-letter {
-    text-transform: uppercase;
-  }
-  & .w-day:has(time[aria-current]) {
-    background: var(--tint);
-    padding: 18px;
-    border-radius: 12px;
-    border: 0;
-  }
-  & .w-day article button:first-of-type {
-    margin-left: auto;
-  }
-  & .w-totals {
-    background: var(--ink);
-    color: white;
-    container-type: inline-size;
-  }
-  & .w-totals :is(small, thead th) {
-    color: #c1cde4;
-  }
-  & .w-totals :is(th, td) {
-    border-color: #384769;
-    vertical-align: middle;
-  }
-  & .w-totals tbody tr:last-child > * {
-    border: 0;
-    padding-bottom: 0;
-  }
-  & .w-totals tbody td:last-child {
-    color: #c6ef73;
-  }
-  & .w-totals tbody tr:first-child td {
-    font-weight: 700;
-    font-size: 1.1rem;
-  }
+
   & .w-insight-table meter {
     display: block;
     width: 100%;
     height: 14px;
   }
-  & .w-water {
-    padding: 10px 0;
-  }
-  & .w-water strong {
-    color: var(--accent);
-  }
-  & .w-water button {
-    background: var(--tint);
-    border-color: transparent;
-  }
-  & .w-water button:hover {
-    background: #cfdeff;
-  }
+
   & input::placeholder {
     color: var(--muted);
     opacity: 1;
@@ -718,102 +640,55 @@ body:has(.workspace) {
   }
 }
 
-@container (max-width: 370px) {
-  .w-totals thead {
-    position: absolute;
-    clip-path: inset(50%);
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-  }
-  .workspace .w-totals tbody tr {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    border-top: 1px solid #384769;
-    padding: 12px 0;
-    gap: 6px;
-  }
-  .workspace .w-totals tbody :is(td, th) {
-    border: none;
-    padding: 0;
-    text-align: left;
-  }
-  .workspace .w-totals tbody th {
-    grid-column: 1/-1;
-    display: flex;
-    align-items: baseline;
-    gap: 6px;
-    flex-wrap: wrap;
-    font-weight: 700;
-  }
-  .w-totals td:before {
-    content: attr(data-label);
-    font-size: 0.75rem;
-    line-height: 1.25;
-    color: #c1cde4;
-    display: block;
-    font-weight: 450;
-    margin-bottom: 4px;
-  }
-}
 @media (min-width: 971px) {
   .workspace .w-planner .w-panel {
     position: sticky;
     top: 16px;
   }
 }
-@media (max-width: 1390px) {
-  .workspace .w-account span {
-    display: none;
-  }
-  .workspace .w-account-name {
-    display: block;
-    margin-bottom: 22px;
-  }
-  .workspace .w-rail {
-    padding-inline: 2%;
-    gap: 6px;
-  }
-  .workspace .w-rail button {
-    padding-inline: 8px;
-    font-size: 0.88rem;
-  }
-}
-@media (max-width: 1190px) {
-  .workspace .w-tools button {
-    flex-direction: column;
-    gap: 3px;
-    font-size: 0.78rem;
-  }
-  .workspace .w-nav button:not(:nth-child(3)) svg {
-    display: none;
-  }
-  .workspace .w-panel {
-    padding: 18px;
-  }
-}
-@media (max-width: 1050px) {
-  .workspace .w-period button {
-    flex-direction: column;
-    justify-content: center;
-    gap: 2px;
-    padding: 4px 0;
-    min-height: 54px;
-  }
-  .workspace .w-period small span {
-    display: none;
-  }
-  .workspace .w-period small {
-    font-size: 0;
-    display: block;
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    background: currentColor;
-  }
-}
 @media (max-width: 970px) {
   .workspace {
+    & .w-shell {
+      padding: 0;
+    }
+    & .w-rail {
+      position: static;
+      width: 100%;
+      overflow: visible;
+      flex-direction: row;
+      align-items: center;
+      padding: 8px 14px;
+      gap: 8px;
+      border: 0;
+      border-bottom: 1px solid var(--line);
+    }
+    & .brand {
+      padding: 0;
+    }
+    & .w-account,
+    & .w-tools {
+      margin: 0;
+      padding: 0;
+      border: 0;
+      flex-direction: row;
+    }
+    & .w-tools button {
+      flex-direction: column;
+      gap: 2px;
+      font-size: 0.8rem;
+    }
+    & .w-account span {
+      display: none;
+    }
+    & .w-person {
+      max-width: 32%;
+    }
+    & .w-rail .w-nav button:nth-child(3) {
+      margin: 0;
+    }
+    & .w-rail nav button {
+      justify-content: center;
+    }
     & .w-split {
       grid-template-columns: 100%;
       gap: 32px;
@@ -851,7 +726,7 @@ body:has(.workspace) {
     & .w-account button {
       min-width: 44px;
     }
-    & .w-nav {
+    & .w-rail > .w-nav {
       position: fixed;
       inset: auto 0 0;
       z-index: 5;
@@ -886,12 +761,13 @@ body:has(.workspace) {
     & .w-message span {
       flex: 1 1 105px;
     }
-    & h1 {
-      margin: 18px 0 26px;
+    & .w-context {
+      margin-bottom: 20px;
+      padding-bottom: 14px;
     }
   }
 }
-@media (max-width: 560px) {
+@media (max-width: 740px) {
   .workspace {
     & .w-rail {
       flex-wrap: wrap;
@@ -904,7 +780,7 @@ body:has(.workspace) {
     & .brand svg {
       width: 26px;
     }
-    & .w-tools {
+    & .w-rail > .w-tools {
       order: 1;
       width: 100%;
       justify-content: space-between;
@@ -922,51 +798,24 @@ body:has(.workspace) {
     & main {
       padding: 12px 14px calc(96px + env(safe-area-inset-bottom));
     }
-    & .w-panel {
-      padding: 16px;
+    & .w-person {
+      max-width: min(45%, 15rem);
+      padding: 0;
     }
-    & .w-agenda {
-      gap: 12px;
-    }
-    & .w-agenda > .w-row:first-child {
-      display: grid;
-      grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr);
-      gap: 10px 8px;
-    }
-    & .w-agenda > .w-row:first-child > button {
-      grid-column: 1/-1;
-    }
-    & .w-agenda > .w-row:first-child .c-trigger {
-      padding-inline: 7px;
-      gap: 3px;
-    }
-    & .w-agenda > .w-row:first-child label {
-      font-size: 0.83rem;
-    }
-    & .w-agenda > fieldset.w-row {
-      column-gap: 12px;
-    }
-    & .w-agenda > fieldset.w-row legend {
-      margin-right: 6px;
+    & .w-person .c-trigger {
+      gap: 4px;
+      padding-inline: 4px;
     }
     & .w-context {
-      gap: 4px;
-      padding-bottom: 10px;
+      gap: 12px;
     }
-    & .w-sii-context {
-      display: grid;
-      grid-template-columns: minmax(0, 1fr);
-      gap: 8px;
-    }
-    & .w-person {
-      max-width: 100%;
-      flex: 1 1 94px;
+    & .w-date-tools {
+      width: 100%;
+      justify-content: space-between;
     }
     & .w-dates {
-      flex: 1 0 228px;
+      flex: auto;
       justify-content: space-between;
-      background: #eff2f8;
-      border-radius: 8px;
     }
     & .w-dates .c-date {
       width: 8.75rem;
@@ -985,9 +834,6 @@ body:has(.workspace) {
     }
     & .w-fields {
       gap: 9px;
-    }
-    & .w-day:has(time[aria-current]) {
-      padding: 12px;
     }
     & .w-insight-table th button {
       padding-inline: 0;
@@ -1011,10 +857,11 @@ body:has(.workspace) {
   .c-pop {
     display: none;
   }
-  .workspace :is(.w-rail, header, .w-message, button, form) {
+  .workspace :is(.w-rail, .w-date-tools, .w-message, button:not(.ag-date, .ag-event), form) {
     display: none;
   }
   .workspace .w-shell {
+    padding: 0;
     display: block;
   }
   .workspace article {

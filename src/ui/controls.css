@@ -256,7 +256,7 @@
 @media (hover: hover) {
   .c-calendar button:enabled:not([aria-pressed='true']):hover,
   .c-menu [role='option'][aria-disabled='false']:hover {
-    background: #eff3ff;
+    background: var(--tint);
     color: var(--deep);
   }
 }

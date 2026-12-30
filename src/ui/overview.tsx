@@ -1,7 +1,9 @@
 import { Select, Choice } from './select'
 import { DateField } from './date-field'
-import { useEffect, useRef, useState } from 'react'
-import { Droplets, Plus } from 'lucide-react'
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
+import { ArrowRightLeft, Droplets, Dumbbell, Plus, Utensils } from 'lucide-react'
+import './agenda.css'
+import './daily.css'
 import {
   calendarBatchLimit,
   calendarRange,
@@ -56,17 +58,17 @@ type Context = {
 }
 function Totals({ summary: s }: { summary: Summary }) {
   return (
-    <section className="w-panel w-stack w-totals" data-testid="daily-summary">
+    <section className="daily-totals" data-testid="daily-summary">
       <h2 id="apports" tabIndex={-1}>
         Apports du jour
       </h2>
-      <table>
+      <table aria-labelledby="apports" className="daily-ledger">
         <thead>
           <tr>
-            <th>Apport</th>
-            <th>Consommé</th>
-            <th>Prévu restant</th>
-            <th>Projection</th>
+            <th scope="col">Apport</th>
+            <th scope="col">Consommé</th>
+            <th scope="col">Prévu restant</th>
+            <th scope="col">Projection</th>
           </tr>
         </thead>
         <tbody>
@@ -77,17 +79,8 @@ function Totals({ summary: s }: { summary: Summary }) {
               return (
                 <tr key={n}>
                   <th scope="row">
-                    {labels[n]} <small>{unit(n)}</small>
-                    {target && (
-                      <small>
-                        {' '}
-                        Cible :{' '}
-                        {[target.low, target.high]
-                          .filter(Boolean)
-                          .map((x) => fmt(x))
-                          .join(' à ')}
-                      </small>
-                    )}
+                    {labels[n]} <span>({unit(n)})</span>
+                    {target && <small>Cible : {targetText(n, target)}</small>}
                   </th>
                   <td data-label="Consommé">{amount(s.actual, n)}</td>
                   <td data-label="Prévu restant">{amount(s.remaining, n)}</td>
@@ -298,6 +291,8 @@ function LeftoverMeal({
   )
 }
 
+const sessionStatus = { planned: 'Prévue', done: 'Réalisée', adapted: 'Adaptée', cancelled: 'Annulée' }
+
 export function Day({
   data,
   profile,
@@ -317,14 +312,21 @@ export function Day({
     run({ type: 'water', profileId, date, ml })
   }
   return (
-    <div className="w-split">
-      <section className="w-stack">
+    <div className="w-split daily-sheet">
+      <section className="w-stack daily-log">
         <div className="w-shortcuts">
           {s && <a href="#apports">Apports du jour</a>}
           <a href="#eau">Eau</a>
         </div>
         <div className="w-between">
-          <h2>Repas de {profile.name}</h2>
+          <div>
+            <h2>Repas de {profile.name}</h2>
+            {s?.closed ? (
+              <p>Journée clôturée</p>
+            ) : meals.length ? (
+              <p>{open ? `${open} repas à valider` : 'Tous les repas ont été traités'}</p>
+            ) : null}
+          </div>
           <button className="primary" onClick={() => navigate('add')}>
             <Plus />
             Ajouter un repas
@@ -338,18 +340,13 @@ export function Day({
           run={run}
           navigate={navigate}
         />
-        {!meals.length && (
-          <div className="w-empty">
-            <h3>Le menu est libre</h3>
-            <p>Choisissez un favori ou composez un repas à partager.</p>
-          </div>
-        )}
+        {!meals.length && <p className="daily-empty">Aucun repas pour cette journée.</p>}
         {meals.map((m) => {
           const key = `${m.id}:${m.version}`
           return m.leftover ? (
             <LeftoverMeal key={key} data={data} meal={m} leftover={m.leftover} run={run} />
           ) : (
-            <div className="w-stack" key={key}>
+            <div className="daily-meal" key={key}>
               <MealRow data={data} meal={m} run={run} copy={(actual) => copy(m, actual)} />
               {!!m.actual.length && !data.leftovers.some((batch) => batch.sourceMealId === m.id) && (
                 <DeclareLeftover meal={m} run={run} />
@@ -357,29 +354,37 @@ export function Day({
             </div>
           )
         })}
-        <div className="w-between w-entry">
+        <div className="w-between daily-section">
           <h2>Séances</h2>
           <button onClick={() => navigate('training')}>Gérer les séances</button>
         </div>
         {sessions.length ? (
-          sessions.map((t) => (
-            <p key={t.id}>
-              {t.time} · {t.name} · {t.actualMinutes ?? t.minutes} min{' '}
-              {t.status === 'cancelled' ? '(annulée)' : ''}
-            </p>
-          ))
+          <ul className="daily-sessions">
+            {sessions.map((t) => (
+              <li key={t.id}>
+                <time>{t.time}</time>
+                <span>{t.name}</span>
+                <span>
+                  {sessionStatus[t.status]} · {t.actualMinutes ?? t.minutes} min
+                </span>
+              </li>
+            ))}
+          </ul>
         ) : (
           <p>Aucune séance prévue.</p>
         )}
       </section>
-      <div className="w-stack">
+      <div className="w-stack daily-side">
         {s ? <Totals summary={s} /> : <p>Pas encore de bilan pour cette date.</p>}
-        <section className="w-stack w-water" tabIndex={-1} id="eau">
+        <section className="w-stack daily-section daily-water" tabIndex={-1} id="eau">
           <div className="w-between">
             <h2>
-              <Droplets /> Eau
+              <Droplets aria-hidden="true" /> Eau
             </h2>
-            <strong>{s?.water == null ? 'Non renseignée' : `${fmt(s.water)} ml`}</strong>
+            <div aria-live="polite">
+              <strong>{s?.water == null ? 'Non renseignée' : `${fmt(s.water)} ml`}</strong>
+              {s?.targets.water && <small>Cible : {targetText('water', s.targets.water)}</small>}
+            </div>
           </div>
           <div className="w-row">
             {[250, 500].map((ml) => (
@@ -392,14 +397,14 @@ export function Day({
               <form className="w-row" onSubmit={submit((get) => water(Number(get('ml'))))}>
                 <label>
                   Volume (ml)
-                  <input name="ml" type="number" required min="0" />
+                  <input name="ml" type="number" required min="0" max="10000" />
                 </label>
                 <button>Ajouter</button>
               </form>
             </details>
           </div>
         </section>
-        <div className="w-entry w-row">
+        <div className="daily-section w-row">
           <button
             onClick={() => {
               if (
@@ -651,71 +656,101 @@ function MoveAgenda({
   series,
   people,
   run,
+  target,
+  close,
 }: {
   meal: Meal
   series: boolean
   people: Profile[]
   run: Run
+  target: { date: string; sequence: number } | undefined
+  close: (confirmed: boolean) => void
 }) {
   const [review, setReview] = useState<{ draft: CalendarMove; feedback: Feedback }>()
+  const form = useRef<HTMLFormElement>(null)
+  const request = useRef(0)
+  function invalidate() {
+    request.current++
+    setReview(undefined)
+  }
+  useEffect(() => {
+    if (target) {
+      invalidate()
+      form.current?.requestSubmit()
+    } else {
+      const row = form.current?.closest('.ag-line')
+      const day = row?.querySelector<HTMLButtonElement>(':scope > .ag-date')
+      ;(day ?? form.current?.querySelector('h3'))?.focus()
+    }
+  }, [target])
   return (
-    <details>
-      <summary>Déplacer {meal.name}</summary>
-      <form
-        className="w-stack"
-        onInput={() => setReview(undefined)}
-        onSubmit={submit((get) => {
-          const selected = get('scope')
-          const draft: CalendarMove = {
-            id: meal.id,
-            version: meal.version,
-            date: get('date'),
-            time: get('time'),
-            scope: selected === 'following' || selected === 'series' ? selected : 'occurrence',
-          }
-          run({ type: 'previewCalendarMove', draft }, (feedback) => setReview({ draft, feedback }))
-        })}
-      >
-        <div className="w-row">
+    <form
+      ref={form}
+      className="w-stack ag-move"
+      onInput={invalidate}
+      onSubmit={submit((get) => {
+        const selected = get('scope')
+        const draft: CalendarMove = {
+          id: meal.id,
+          version: meal.version,
+          date: get('date'),
+          time: get('time'),
+          scope: selected === 'following' || selected === 'series' ? selected : 'occurrence',
+        }
+        const id = ++request.current
+        run({ type: 'previewCalendarMove', draft }, (feedback) => {
+          if (id === request.current) setReview({ draft, feedback })
+        })
+      })}
+    >
+      <div className="w-between">
+        <h3 tabIndex={-1}>
+          Choisir une date pour {meal.name} · {people.find((p) => p.id === meal.profileId)?.name}
+        </h3>
+        <button type="button" onClick={() => close(false)}>
+          Annuler
+        </button>
+      </div>
+      <div className="w-row">
+        <label>
+          Nouvelle date{' '}
+          <DateField key={target?.sequence} name="date" required defaultValue={target?.date ?? meal.date} />
+        </label>
+        <label>
+          Heure <input type="time" name="time" required defaultValue={meal.time} />
+        </label>
+        {series && (
           <label>
-            Nouvelle date <DateField name="date" required defaultValue={meal.date} />
+            Occurrences à déplacer
+            <Select name="scope">
+              <Choice value="occurrence">Ce repas uniquement</Choice>
+              <Choice value="following">Ce repas et les suivants encore prévus</Choice>
+              <Choice value="series">Toute la série ouverte de ce profil</Choice>
+            </Select>
           </label>
-          <label>
-            Heure <input type="time" name="time" required defaultValue={meal.time} />
-          </label>
-          {series && (
-            <label>
-              Occurrences à déplacer
-              <Select name="scope">
-                <Choice value="occurrence">Ce repas uniquement</Choice>
-                <Choice value="following">Ce repas et les suivants encore prévus</Choice>
-                <Choice value="series">Toute la série ouverte de ce profil</Choice>
-              </Select>
-            </label>
-          )}
-          <button>Prévisualiser le déplacement</button>
-        </div>
-        {review && <CalendarReview feedback={review.feedback} people={people} />}
-        {review?.feedback.calendarPreview && !review.feedback.conflicts?.length && (
-          <button
-            className="primary"
-            type="button"
-            onClick={() =>
-              run(
-                {
-                  type: 'confirmCalendarMove',
-                  draft: review.draft,
-                  revision: review.feedback.calendarPreview!.revision,
-                },
-                () => setReview(undefined),
-              )
-            }
-          >
-            Confirmer le déplacement
-          </button>
         )}
-      </form>
-    </details>
+        <button>Prévisualiser le déplacement</button>
+      </div>
+      {review && <CalendarReview feedback={review.feedback} people={people} />}
+      {review?.feedback.calendarPreview && !review.feedback.conflicts?.length && (
+        <button
+          className="primary"
+          type="button"
+          onClick={() =>
+            run(
+              {
+                type: 'confirmCalendarMove',
+                draft: review.draft,
+                revision: review.feedback.calendarPreview!.revision,
+              },
+              () => close(true),
+            )
+          }
+        >
+          Confirmer le déplacement
+        </button>
+      )}
+    </form>
   )
 }
 
@@ -866,6 +901,249 @@ function FavoriteSeries({ data, view: { date }, profile, run }: Context) {
   )
 }
 
+type AgendaDays = {
+  days: string[]
+  byDay: Map<string, AgendaEntry[]>
+  showDay: (date: string) => void
+}
+
+function dateKeys(e: KeyboardEvent<HTMLButtonElement>, vertical: boolean) {
+  const dates = Array.from(
+    e.currentTarget.closest('.ag-grid')!.querySelectorAll<HTMLButtonElement>('.ag-date'),
+  )
+  const i = dates.indexOf(e.currentTarget)
+  const step = vertical ? 1 : 7
+  const next: Record<string, number> = {
+    ArrowLeft: i - 1,
+    ArrowRight: i + 1,
+    ArrowDown: i + step,
+    ArrowUp: i - step,
+    Home: 0,
+    End: dates.length - 1,
+  }
+  if (Object.hasOwn(next, e.key)) {
+    e.preventDefault()
+    dates[next[e.key]!]?.focus()
+  }
+}
+
+function AgendaMonth({ days, byDay, active, showDay }: AgendaDays & { active: string }) {
+  return (
+    <div className="ag-grid ag-month">
+      {calendarWeekLabels.map((name) => (
+        <span key={name}>{name.slice(0, 3)}</span>
+      ))}
+      {days.map((date, i) => {
+        const events = byDay.get(date) ?? []
+        return (
+          <button
+            key={date}
+            type="button"
+            className="ag-date"
+            style={i === 0 ? { gridColumnStart: civilWeekday(date) } : undefined}
+            aria-label={`Afficher le ${fullDate(date)}`}
+            aria-description={
+              events.length
+                ? events.map((entry) => `${entry.time} ${entry.name}`).join(', ')
+                : 'Aucune entrée'
+            }
+            aria-current={date === active ? 'date' : undefined}
+            onKeyDown={(e) => dateKeys(e, false)}
+            onClick={() => showDay(date)}
+          >
+            <time dateTime={date}>{Number(date.slice(8))}</time>
+            {events.slice(0, 2).map((entry) => (
+              <span key={agendaId(entry)}>
+                {entry.time} {entry.name}
+              </span>
+            ))}
+            {events.length > 2 && <span>+ {events.length - 2}</span>}
+            {!!events.length && <small>{events.length}</small>}
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
+const dayParts = ['Matin', 'Midi et après-midi', 'Soir']
+function AgendaBoard({
+  days,
+  byDay,
+  people,
+  showDay,
+  data,
+  view,
+  navigate,
+  run,
+}: Context & AgendaDays & { people: Profile[] }) {
+  const week = view.calendarMode !== 'day'
+  const [moving, setMoving] = useState<{
+    id: string
+    version: number
+    target?: { date: string; sequence: number }
+  }>()
+  const source =
+    moving &&
+    data.meals.find((m) => m.id === moving.id && m.version === moving.version && m.status === 'planned')
+  const trigger = useRef<HTMLButtonElement>(null)
+  const board = useRef<HTMLDivElement>(null)
+  function close(confirmed: boolean) {
+    setMoving(undefined)
+    if (confirmed) board.current?.focus()
+    else trigger.current?.focus()
+  }
+  function pick(date: string) {
+    setMoving(
+      (current) => current && { ...current, target: { date, sequence: (current.target?.sequence ?? 0) + 1 } },
+    )
+  }
+  return (
+    <div
+      ref={board}
+      tabIndex={-1}
+      className={`ag-grid ${week ? 'ag-week' : 'ag-day'}`}
+      onKeyDown={(e) => {
+        if (
+          source &&
+          e.key === 'Escape' &&
+          !e.defaultPrevented &&
+          e.target instanceof HTMLElement &&
+          !e.target.closest('.c-pop, .c-date, [aria-expanded="true"][role="combobox"]')
+        )
+          close(false)
+      }}
+    >
+      {week && (
+        <div className="ag-columns" aria-hidden="true">
+          <span>Jour</span>
+          {dayParts.map((part) => (
+            <span key={part}>{part}</span>
+          ))}
+        </div>
+      )}
+      {days.map((date) => {
+        const events = byDay.get(date) ?? []
+        const groups = week
+          ? [
+              events.filter((e) => e.time < '12:00'),
+              events.filter((e) => e.time >= '12:00' && e.time < '18:00'),
+              events.filter((e) => e.time >= '18:00'),
+            ]
+          : [events]
+        const label = fullDate(date)
+        return (
+          <section className="ag-line" key={date} aria-label={label} data-active={week && view.date === date}>
+            {week && (
+              <>
+                <button
+                  type="button"
+                  className="ag-date"
+                  aria-current={view.date === date ? 'date' : undefined}
+                  aria-label={source ? `Déplacer au ${label}` : `Afficher le ${label}`}
+                  onClick={() => (source ? pick(date) : showDay(date))}
+                  onKeyDown={(e) => dateKeys(e, true)}
+                >
+                  <time dateTime={date}>{Number(date.slice(8))}</time>
+                  <span>{calendarWeekLabels[civilWeekday(date) - 1]}</span>
+                </button>
+                <button
+                  type="button"
+                  className="ag-add"
+                  aria-label={source ? `Choisir le ${label}` : `Ajouter un repas le ${label}`}
+                  title={source ? `Déplacer au ${label}` : `Ajouter un repas le ${label}`}
+                  onClick={() => (source ? pick(date) : navigate('add', { date }))}
+                >
+                  {source ? <ArrowRightLeft aria-hidden="true" /> : <Plus aria-hidden="true" />}
+                </button>
+              </>
+            )}
+            {!week && !events.length && <p>Aucune entrée.</p>}
+            {groups.map((group, i) => (
+              <div className="ag-slot" key={dayParts[i]}>
+                {group.map((entry) => {
+                  const owner = people.find((p) => p.id === entry.profileId)!
+                  const meal = entry.kind === 'meal'
+                  const Icon = meal ? Utensils : Dumbbell
+                  return (
+                    <article key={agendaId(entry)}>
+                      <button
+                        type="button"
+                        className="ag-event"
+                        onClick={() => navigate(meal ? 'today' : 'training', { date, profileId: owner.id })}
+                      >
+                        <time dateTime={`${date}T${entry.time}`}>
+                          <Icon aria-hidden="true" />
+                          {entry.time}
+                        </time>
+                        <strong>{entry.name}</strong>
+                        <span>
+                          <span className="ag-hidden">{calendarKindText[entry.kind]} de </span>
+                          {owner.name} · {calendarStatus[entry.status]}
+                        </span>
+                      </button>
+                      {entry.meal?.status === 'planned' && (
+                        <button
+                          className="ag-shift"
+                          type="button"
+                          title={`Déplacer ${entry.name}`}
+                          aria-expanded={source?.id === entry.id}
+                          onClick={(e) => {
+                            if (source?.id === entry.id) return close(false)
+                            trigger.current = e.currentTarget
+                            setMoving({ id: entry.id, version: entry.version })
+                          }}
+                        >
+                          <ArrowRightLeft aria-hidden="true" />
+                          Déplacer<span className="ag-hidden"> {entry.name}</span>
+                        </button>
+                      )}
+                    </article>
+                  )
+                })}
+              </div>
+            ))}
+            {source?.date === date && (
+              <>
+                {!week && (
+                  <div className="ag-targets">
+                    {calendarWeekLabels.map((day, i) => {
+                      const dest = shiftCivilDate(calendarRange(date, 'week').from, i)
+                      return (
+                        dest && (
+                          <button
+                            type="button"
+                            className="ag-date"
+                            key={dest}
+                            aria-label={`Déplacer au ${fullDate(dest)}`}
+                            onClick={() => pick(dest)}
+                            onKeyDown={(e) => dateKeys(e, false)}
+                          >
+                            {day.slice(0, 3)} <time dateTime={dest}>{Number(dest.slice(8))}</time>
+                          </button>
+                        )
+                      )
+                    })}
+                  </div>
+                )}
+                <MoveAgenda
+                  key={`${source.id}:${source.version}`}
+                  meal={source}
+                  series={data.calendarSeries?.includes(source.id) ?? false}
+                  people={people}
+                  run={run}
+                  target={moving?.target}
+                  close={close}
+                />
+              </>
+            )}
+          </section>
+        )
+      })}
+    </div>
+  )
+}
+
 export function Calendar(context: Context) {
   const { data, view, navigate, profile, run } = context
   const mode = view.calendarMode ?? 'week'
@@ -909,7 +1187,7 @@ export function Calendar(context: Context) {
     focusPeriod.current = true
     navigate('calendar', { date, calendarMode: 'day' })
   }
-  const series = new Set(data.calendarSeries)
+  const boardKey = JSON.stringify([view.date, mode, view.calendarKind, view.profileIds, profile.id])
   const period =
     mode === 'month'
       ? localDate(view.date).toLocaleDateString('fr-FR', { month: 'long', year: 'numeric', timeZone: 'UTC' })
@@ -917,8 +1195,8 @@ export function Calendar(context: Context) {
         ? fullDate(view.date)
         : `Du ${fullDate(range.from)} au ${fullDate(range.to)}`
   return (
-    <section className="w-stack w-agenda" aria-label="Agenda du foyer">
-      <div className="w-row">
+    <section className="w-stack agenda" aria-label="Agenda du foyer">
+      <div className="ag-tools">
         <label>
           Vue du calendrier
           <Select
@@ -947,66 +1225,51 @@ export function Calendar(context: Context) {
             <Choice value="training">Séances</Choice>
           </Select>
         </label>
-        <button className="primary" onClick={() => navigate('add')}>
-          Ajouter un repas
+        <fieldset className="w-row">
+          <legend className="ag-hidden">Profils affichés</legend>
+          {people.map((p) => (
+            <label key={p.id} className="w-check">
+              <input
+                type="checkbox"
+                checked={visibleIds.has(p.id)}
+                onChange={(e) => {
+                  navigate('calendar', {
+                    profileIds: e.target.checked
+                      ? [...visibleIds, p.id]
+                      : [...visibleIds].filter((id) => id !== p.id),
+                  })
+                }}
+              />
+              {p.name}
+            </label>
+          ))}
+        </fieldset>
+      </div>
+      <div className="w-between ag-title">
+        <h2 ref={periodHeading} tabIndex={-1} aria-live="polite">
+          {period}
+        </h2>
+        <button className="primary" onClick={() => navigate('add', { date: view.date })}>
+          <Plus aria-hidden="true" /> Ajouter un repas
         </button>
       </div>
-      <fieldset className="w-row">
-        <legend>Profils affichés</legend>
-        {people.map((p) => (
-          <label key={p.id} className="w-check">
-            <input
-              type="checkbox"
-              checked={visibleIds.has(p.id)}
-              onChange={(e) => {
-                navigate('calendar', {
-                  profileIds: e.target.checked
-                    ? [...visibleIds, p.id]
-                    : [...visibleIds].filter((id) => id !== p.id),
-                })
-              }}
-            />
-            {p.name}
-          </label>
-        ))}
-      </fieldset>
-      <h2 ref={periodHeading} tabIndex={-1} aria-live="polite">
-        {period}
-      </h2>
-      {mode !== 'day' && visible.length > 0 && (
-        <div className="w-period">
-          {['Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam', 'Dim'].map((day) => (
-            <span key={day}>{day}</span>
-          ))}
-          {days.map((date, i) => {
-            const count = byDay.get(date)?.length ?? 0
-            return (
-              <button
-                key={date}
-                type="button"
-                aria-label={`Afficher le ${fullDate(date)}`}
-                aria-current={date === view.date ? 'date' : undefined}
-                aria-description={
-                  count === 0 ? 'Aucune entrée' : count === 1 ? '1 entrée' : `${count} entrées`
-                }
-                style={i === 0 ? { gridColumnStart: civilWeekday(date) } : undefined}
-                onClick={() => showDay(date)}
-              >
-                {Number(date.slice(8))}
-                {count > 0 && (
-                  <small>
-                    {count}
-                    <span>{count === 1 ? ' entrée' : ' entrées'}</span>
-                  </small>
-                )}
-              </button>
-            )
-          })}
-        </div>
+      {!visible.length ? (
+        <p>Sélectionnez un profil à afficher.</p>
+      ) : mode === 'month' ? (
+        <AgendaMonth days={days} byDay={byDay} active={view.date} showDay={showDay} />
+      ) : (
+        <AgendaBoard
+          key={boardKey}
+          {...context}
+          days={days}
+          byDay={byDay}
+          people={people}
+          showDay={showDay}
+        />
       )}
       {!!copyable.length && (
         <CopyAgenda
-          key={JSON.stringify([view.date, mode, view.calendarKind, view.profileIds])}
+          key={`copy:${boardKey}`}
           entries={copyable}
           date={view.date}
           range={range}
@@ -1015,67 +1278,6 @@ export function Calendar(context: Context) {
         />
       )}
       {!!data.favorites.length && <FavoriteSeries key={`${profile.id}:${view.date}`} {...context} />}
-      {!visible.length ? (
-        <p>Sélectionnez un profil à afficher.</p>
-      ) : (
-        days
-          .filter((date) => mode !== 'month' || byDay.has(date) || date === view.date)
-          .map((date) => (
-            <section key={date} className="w-day w-entry w-stack" aria-label={fullDate(date)}>
-              <div className="w-between">
-                <h3>
-                  <time dateTime={date} aria-current={date === view.date ? 'date' : undefined}>
-                    {fullDate(date)}
-                  </time>
-                </h3>
-                {mode !== 'day' && (
-                  <button
-                    type="button"
-                    aria-label={`Voir le détail du ${fullDate(date)}`}
-                    onClick={() => showDay(date)}
-                  >
-                    Voir le jour
-                  </button>
-                )}
-              </div>
-              {!byDay.get(date)?.length && <p>Aucune entrée.</p>}
-              {byDay.get(date)?.map((entry) => {
-                const owner = visible.find((p) => p.id === entry.profileId)!
-                return (
-                  <article className="w-entry" key={agendaId(entry)}>
-                    <div className="w-row">
-                      <time dateTime={`${entry.date}T${entry.time}`}>{entry.time}</time>
-                      <strong>{entry.name}</strong>
-                      <span>
-                        {calendarKindText[entry.kind]} · {owner.name} · {calendarStatus[entry.status]}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          navigate(entry.kind === 'meal' ? 'today' : 'training', {
-                            date,
-                            profileId: owner.id,
-                          })
-                        }
-                      >
-                        {entry.kind === 'meal' ? `Repas de ${owner.name}` : `Séances de ${owner.name}`}
-                      </button>
-                    </div>
-                    {entry.meal?.status === 'planned' && (
-                      <MoveAgenda
-                        key={`${entry.id}:${entry.version}`}
-                        meal={entry.meal}
-                        series={series.has(entry.id)}
-                        people={people}
-                        run={run}
-                      />
-                    )}
-                  </article>
-                )
-              })}
-            </section>
-          ))
-      )}
     </section>
   )
 }
@@ -1088,10 +1290,10 @@ const measured = (n: Nutrient, value: string | null) =>
   value === null ? 'Inconnu' : `${fmt(value, n === 'kcal' ? 0 : 1)} ${unit(n)}`
 function targetText(n: Nutrient, target: Bounds[Nutrient]): string {
   const { low, high } = target ?? {}
-  if (low && low === high) return measured(n, low)
-  if (low && high) return `${fmt(low)} à ${measured(n, high)}`
-  if (low) return `≥ ${measured(n, low)}`
-  if (high) return `≤ ${measured(n, high)}`
+  if (low && low === high) return `${fmt(low)} ${unit(n)}`
+  if (low && high) return `${fmt(low)} à ${fmt(high)} ${unit(n)}`
+  if (low) return `≥ ${fmt(low)} ${unit(n)}`
+  if (high) return `≤ ${fmt(high)} ${unit(n)}`
   return 'Non définie'
 }
 const periodScore = ({ eligibleDays, averageScore }: WeeklyInsight) =>
@@ -1100,7 +1302,7 @@ const periodScore = ({ eligibleDays, averageScore }: WeeklyInsight) =>
 function Trends({ period }: { period: WeeklyInsight }) {
   const warnings = new Map(period.warnings.map(({ nutrient, kind }) => [nutrient, kind]))
   return (
-    <table className="w-insight-table">
+    <table className="w-insight-table daily-trends">
       <caption>Tendances sur 7 jours</caption>
       <thead>
         <tr>
@@ -1117,12 +1319,12 @@ function Trends({ period }: { period: WeeklyInsight }) {
           return (
             <tr key={n}>
               <th scope="row">{labels[n]}</th>
-              <td>
+              <td data-label="Moyenne">
                 {measured(n, average)}
                 <small>Cible : {targetText(n, averageTarget)}</small>
               </td>
-              <td>{eligibleDays}/7</td>
-              <td>{warning ? warningText[warning] : 'Aucune tendance'}</td>
+              <td data-label="Jours">{eligibleDays}/7</td>
+              <td data-label="Tendance">{warning ? warningText[warning] : 'Aucune tendance'}</td>
             </tr>
           )
         })}
@@ -1133,7 +1335,7 @@ function Trends({ period }: { period: WeeklyInsight }) {
 
 function SuggestionEffect({ summary, portion }: { summary: Summary; portion: Total }) {
   return (
-    <table className="w-insight-table">
+    <table className="w-insight-table daily-ledger">
       <caption>Projection avec cette portion</caption>
       <thead>
         <tr>
@@ -1151,9 +1353,9 @@ function SuggestionEffect({ summary, portion }: { summary: Summary; portion: Tot
             return (
               <tr key={n}>
                 <th scope="row">{labels[n]}</th>
-                <td>{measured(n, before)}</td>
-                <td>{measured(n, after)}</td>
-                <td>{targetText(n, summary.targets[n])}</td>
+                <td data-label="Avant">{measured(n, before)}</td>
+                <td data-label="Après">{measured(n, after)}</td>
+                <td data-label="Cible">{targetText(n, summary.targets[n])}</td>
               </tr>
             )
           })}
@@ -1262,22 +1464,30 @@ export function Insights({ data, navigate, profile, view, run }: Context) {
   const { current, previous, suggestions } = analysis
   const byDate = new Map(current.days.map((day) => [day.date, day]))
   return (
-    <div className="w-split">
-      <section className="w-stack">
-        <h2>Adéquation aux objectifs de {profile.name}</h2>
-        <p>
-          Du {pretty(current.from)} au {pretty(current.to)} : <strong>{periodScore(current)}</strong>
-        </p>
-        {previous && (
-          <p>
-            7 jours précédents ({pretty(previous.from)} au {pretty(previous.to)}) : {periodScore(previous)}
-          </p>
-        )}
-        <p>
-          La note nécessite une journée clôturée, trois composantes calculables et au moins 80 % de
-          couverture.
-        </p>
-        <table className="w-insight-table">
+    <div className="w-split daily-sheet">
+      <section className="w-stack daily-report">
+        <div className="w-shortcuts">
+          <a href="#apports">Apports du jour</a>
+          {suggestions.kind !== 'closed' && <a href="#portions">Suggestions de portions</a>}
+        </div>
+        <div className="w-between">
+          <h2>Adéquation aux objectifs de {profile.name}</h2>
+          <button onClick={() => navigate('settings')}>Régler les objectifs</button>
+        </div>
+        <div className="daily-periods">
+          {[current, previous].map(
+            (period) =>
+              period && (
+                <p key={period.from}>
+                  <span>
+                    Du {pretty(period.from)} au {pretty(period.to)}
+                  </span>
+                  <strong>{periodScore(period)}</strong>
+                </p>
+              ),
+          )}
+        </div>
+        <table className="w-insight-table daily-scores">
           <caption>Notes par journée</caption>
           <thead>
             <tr>
@@ -1294,7 +1504,11 @@ export function Insights({ data, navigate, profile, view, run }: Context) {
                 return (
                   <tr key={date}>
                     <th scope="row">
-                      <button className="quiet" onClick={() => navigate('today', { date })}>
+                      <button
+                        className="quiet"
+                        aria-current={date === view.date ? 'date' : undefined}
+                        onClick={() => navigate('today', { date })}
+                      >
                         {pretty(date)}
                       </button>
                     </th>
@@ -1318,14 +1532,19 @@ export function Insights({ data, navigate, profile, view, run }: Context) {
               })}
           </tbody>
         </table>
+        <p>
+          Pour obtenir une note, clôturez la journée avec au moins trois composantes calculables et 80 % de
+          couverture.
+        </p>
         <Trends period={current} />
-        <button onClick={() => navigate('settings')}>Régler les objectifs</button>
       </section>
-      <div className="w-stack">
+      <div className="w-stack daily-side">
         <Totals summary={summary} />
         {suggestions.kind !== 'closed' && (
-          <section className="w-panel w-stack">
-            <h2>Suggestions de portions</h2>
+          <section className="w-stack daily-section daily-suggestions">
+            <h2 id="portions" tabIndex={-1}>
+              Suggestions de portions
+            </h2>
             {suggestions.kind === 'available' ? (
               suggestions.items.map((item) => (
                 <SuggestionReview

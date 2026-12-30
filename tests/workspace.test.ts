@@ -768,6 +768,7 @@ describe.skipIf(!pg.socket)('Domaine workspace sur PostgreSQL isolé', () => {
         ON public.ciqual_food TO cadence_scope;
       GRANT SELECT (edition, source_url, retrieved_on, attribution, license, fingerprint)
         ON public.ciqual_edition TO cadence_scope;`)
+    expect((await view(h.owner)).ciqualAvailable).toBe(true)
     await expect(search('graine')).resolves.toEqual({
       edition: null,
       items: [],

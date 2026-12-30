@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-12-23T08:12:52.398Z",
+  "generatedAt": "2026-12-30T17:08:59.097Z",
   "title": "Design System: Cadence",
   "extensions": {
     "breakpoints": [
@@ -10,7 +10,7 @@
       },
       {
         "name": "mobile",
-        "value": "560px"
+        "value": "740px"
       }
     ]
   },
@@ -19,40 +19,40 @@
       "name": "Valider",
       "kind": "button",
       "html": "<button class=\"ds-0\">Valider</button>",
-      "css": ".ds-0{font:600 1rem 'DM Sans Variable',sans-serif;min-height:44px;padding:9px 11px;border-radius:8px;background:#193fbe;color:white;border:0}.ds-0:focus-visible{outline:3px solid #193fbe;outline-offset:3px}.ds-0:is(button):hover{background:#102d91;color:white}.ds-0:is(button):active{transform:translateY(1px)}"
+      "css": ".ds-0{font:600 1rem 'DM Sans Variable',sans-serif;min-height:44px;padding:9px 11px;border-radius:6px;background:#126049;color:white;border:0}.ds-0:focus-visible{outline:3px solid #126049;outline-offset:3px}.ds-0:is(button):hover{background:#093d30;color:white}.ds-0:is(button):active{transform:translateY(1px)}"
     },
     {
       "name": "Modifier",
       "kind": "button",
       "html": "<button class=\"ds-1\">Modifier</button>",
-      "css": ".ds-1{font:600 1rem 'DM Sans Variable',sans-serif;min-height:44px;padding:9px 11px;border-radius:8px;background:transparent;color:#193fbe;border:1px solid #788399}.ds-1:focus-visible{outline:3px solid #193fbe;outline-offset:3px}.ds-1:is(button):hover{background:#102d91;color:white}.ds-1:is(button):active{transform:translateY(1px)}"
+      "css": ".ds-1{font:600 1rem 'DM Sans Variable',sans-serif;min-height:44px;padding:9px 11px;border-radius:6px;background:transparent;color:#126049;border:1px solid #859990}.ds-1:focus-visible{outline:3px solid #126049;outline-offset:3px}.ds-1:is(button):hover{background:#093d30;color:white}.ds-1:is(button):active{transform:translateY(1px)}"
     },
     {
       "name": "Profil",
       "kind": "input",
       "html": "<input class=\"ds-2\" aria-label='Profil' placeholder='Profil'>",
-      "css": ".ds-2{font:600 1rem 'DM Sans Variable',sans-serif;min-height:44px;padding:9px 11px;border-radius:8px;background:white;color:#14213e;border:1px solid #788399}.ds-2:focus-visible{outline:3px solid #193fbe;outline-offset:3px}.ds-2:is(button):hover{background:#102d91;color:white}.ds-2:is(button):active{transform:translateY(1px)}"
+      "css": ".ds-2{font:600 1rem 'DM Sans Variable',sans-serif;min-height:44px;padding:9px 11px;border-radius:6px;background:white;color:#192e28;border:1px solid #859990}.ds-2:focus-visible{outline:3px solid #126049;outline-offset:3px}.ds-2:is(button):hover{background:#093d30;color:white}.ds-2:is(button):active{transform:translateY(1px)}"
     },
     {
       "name": "Navigation",
       "kind": "nav",
       "html": "<button class=\"ds-3\" aria-current='page'>Calendrier</button>",
-      "css": ".ds-3{font:600 1rem 'DM Sans Variable',sans-serif;min-height:44px;padding:9px 11px;border-radius:8px;border:0;background:#e5edff;color:#102d91}.ds-3:focus-visible{outline:3px solid #193fbe;outline-offset:3px}.ds-3:is(button):hover{background:#102d91;color:white}.ds-3:is(button):active{transform:translateY(1px)}"
+      "css": ".ds-3{font:600 1rem 'DM Sans Variable',sans-serif;min-height:44px;padding:9px 11px;border-radius:6px;border:0;background:#dbe9df;color:#093d30}.ds-3:focus-visible{outline:3px solid #126049;outline-offset:3px}.ds-3:is(button):hover{background:#093d30;color:white}.ds-3:is(button):active{transform:translateY(1px)}"
     },
     {
       "name": "Apports",
       "kind": "card",
       "html": "<section class=\"ds-4\">Apports du jour</section>",
-      "css": ".ds-4{font:600 1rem 'DM Sans Variable',sans-serif;min-height:44px;padding:9px 11px;border-radius:8px;border-radius:14px;padding:26px;background:#14213e;color:white}.ds-4:focus-visible{outline:3px solid #193fbe;outline-offset:3px}.ds-4:is(button):hover{background:#102d91;color:white}.ds-4:is(button):active{transform:translateY(1px)}"
+      "css": ".ds-4{font:650 1.25rem 'DM Sans Variable',sans-serif;padding-bottom:12px;border-bottom:1px solid #d7e0da;background:white;color:#192e28}"
     }
   ],
   "narrative": {
-    "northStar": "Le carnet de piste",
-    "overview": "Une couverture illustrée à l’entrée, des pages de travail sobres à l’intérieur. Le mouvement des pistes et les trois obliques du logotype donnent le rythme. Les données restent alignées, même quand les chiffres changent.",
+    "northStar": "L’agenda du foyer",
+    "overview": "La date guide le travail. La semaine se lit ligne par ligne, le profil reste visible et les apports se comparent en colonnes.",
     "keyCharacteristics": [
-      "Encre marine sur papier ivoire",
-      "Commandes cobalt, projections citron vert",
-      "Titres compacts et chiffres tabulaires"
+      "Encre sombre sur papier blanc",
+      "Vert pin et sauge",
+      "Dates en Georgia et chiffres tabulaires en DM Sans"
     ],
     "dos": ["Conserver le texte des états et les unités.", "Distinguer le focus clavier de la page active."],
     "donts": [
