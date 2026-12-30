@@ -37,6 +37,7 @@ const portions = new Map<string, Portion>([
   ['Parmesan|Affiné', { grams: 10, label: 'portion' }],
   ['Amandes entières non salées|Nature', { grams: 30, label: 'poignée' }],
   ['Flocons d’avoine secs|Secs, non préparés', { grams: 40, label: 'portion sèche' }],
+  ['Psyllium blond téguments – Priméal|Tel que vendu', { grams: 3, label: 'portion' }],
   ['Confiture de fraises|Tel que vendu', { grams: 20, label: 'c. à soupe' }],
   ['Sirop d’agave|Tel que vendu', { grams: 21, label: 'c. à soupe' }],
   ['Pâte brisée pur beurre|Cru', { grams: 30, label: 'portion crue' }],
