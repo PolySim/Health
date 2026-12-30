@@ -1,7 +1,7 @@
 import { createServerFn } from '@tanstack/react-start'
 import { appendResponseHeader, getRequest } from '@tanstack/react-start/server'
 import { z } from 'zod'
-import type { CiqualSearch, Command } from './contracts'
+import { profileExportSections, type CiqualSearch, type Command } from './contracts'
 import { deleteCadenceAccount, identity, origin, verifyCurrentPassword } from './server/auth.server'
 import {
   acceptConsentWithRights,
@@ -120,7 +120,7 @@ const requestSchema = z.object({
       profileId: workspaceIdSchema,
       from: z.string().max(10),
       to: z.string().max(10),
-      sections: z.array(z.enum(['meals', 'training', 'summaries'])).max(3),
+      sections: z.array(z.enum(profileExportSections)).min(1).max(profileExportSections.length),
       separator: z.enum([',', ';']),
     }),
   ]),

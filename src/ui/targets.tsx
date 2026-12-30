@@ -7,7 +7,6 @@ import {
   type AssistedTargetRequest,
   type Profile,
   type TargetModel,
-  type Training,
 } from '../contracts'
 import { writeWorkspace } from '../functions'
 import { decimal, fmt, labels, numeric, pretty, submit, unit, type Run } from './common'
@@ -21,7 +20,7 @@ const modelFields = {
 } satisfies Record<keyof TargetModel, string>
 const modelKeys = Object.keys(modelFields) as (keyof TargetModel)[]
 
-export function readTargetModel(get: (name: string) => string) {
+function readTargetModel(get: (name: string) => string) {
   const model: TargetModel = {}
   for (const key of modelKeys) {
     const value = get(key)
@@ -30,13 +29,13 @@ export function readTargetModel(get: (name: string) => string) {
   return Object.keys(model).length ? model : undefined
 }
 
-export function TargetModelFields({ model }: { model?: TargetModel }) {
+function TargetModelFields() {
   return (
     <div className="w-fields">
       {modelKeys.map((key) => (
         <label key={key}>
           {modelFields[key]}
-          <input {...numeric} name={key} defaultValue={model?.[key]} />
+          <input {...numeric} name={key} />
         </label>
       ))}
     </div>
@@ -51,28 +50,14 @@ const energySources = {
 } satisfies Record<AssistedTargetPreview['energySource'], string>
 
 type Review = { input: AssistedTargetRequest; proposal: AssistedTargetPreview }
-export function AssistedTargets({
-  profile,
-  training,
-  date,
-  run,
-}: {
-  profile: Profile
-  training: Training[]
-  date: string
-  run: Run
-}) {
+export function AssistedTargets({ profile, date, run }: { profile: Profile; date: string; run: Run }) {
   const [eligible, setEligible] = useState(false)
   const [journal, setJournal] = useState(false)
-  const [sessionId, setSessionId] = useState('')
   const [review, setReview] = useState<Review>()
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
   const previewHeading = useRef<HTMLHeadingElement>(null)
   const inputs = useRef<HTMLLegendElement>(null)
-  const sessions = training.filter(
-    (t) => t.profileId === profile.id && t.date === date && t.targetModel && t.status !== 'cancelled',
-  )
   useEffect(() => {
     if (review) previewHeading.current?.focus()
   }, [review])
@@ -104,8 +89,7 @@ export function AssistedTargets({
             autoComplete="off"
             onSubmit={submit((get) => {
               if (!eligible || !get('calculateConsent') || pending) return
-              const selectedSession = get('session')
-              const model = selectedSession ? undefined : readTargetModel(get)
+              const model = readTargetModel(get)
               const sex = get('sex')
               if (sex !== 'homme' && sex !== 'femme') return
               if (model?.fatPercent && model.fatG) {
@@ -125,7 +109,6 @@ export function AssistedTargets({
                 ...(get('activity') ? { activityFactor: decimal(get('activity')) } : {}),
                 ...(get('energy') ? { energyKcal: decimal(get('energy')) } : {}),
                 ...(model ? { model } : {}),
-                ...(selectedSession ? { sessionId: selectedSession } : {}),
               })
             })}
           >
@@ -208,29 +191,12 @@ export function AssistedTargets({
                     </label>
                   </div>
                   <p>
-                    Le coefficient inclut votre sport habituel. Aucun ajout de calories de séance, déficit ou
-                    surplus automatique.
+                    Le coefficient tient compte de votre activité habituelle. Aucun déficit ou surplus
+                    automatique.
                   </p>
                   <details>
                     <summary>Macronutriments et eau (facultatif)</summary>
-                    {sessions.length > 0 && (
-                      <label>
-                        Modèle de séance à utiliser dans le calcul
-                        <Select
-                          name="session"
-                          value={sessionId}
-                          onValueChange={(nextValue) => setSessionId(nextValue)}
-                        >
-                          <Choice value="">Saisir mes propres cibles</Choice>
-                          {sessions.map((s) => (
-                            <Choice key={s.id} value={s.id}>
-                              {s.time} · {s.name}
-                            </Choice>
-                          ))}
-                        </Select>
-                      </label>
-                    )}
-                    {!sessions.some((s) => s.id === sessionId) && <TargetModelFields />}
+                    <TargetModelFields />
                   </details>
                   <label className="w-check">
                     <input type="checkbox" name="calculateConsent" required />
@@ -294,14 +260,11 @@ export function AssistedTargets({
                   {fmt(review.input.heightCm)} cm · {review.input.age} ans.
                 </p>
                 {review.input.activityFactor && (
-                  <p>
-                    Coefficient d’activité saisi : {fmt(review.input.activityFactor, 9)} (sport habituel
-                    inclus).
-                  </p>
+                  <p>Coefficient d’activité saisi : {fmt(review.input.activityFactor, 9)}.</p>
                 )}
                 {review.proposal.model && (
                   <p>
-                    {review.input.sessionId ? 'Modèle d’une seule séance' : 'Paramètres saisis'} :{' '}
+                    Paramètres saisis :{' '}
                     {modelKeys
                       .flatMap((k) => {
                         const value = review.proposal.model?.[k]
@@ -327,8 +290,8 @@ export function AssistedTargets({
                     </p>
                   )}
                 <p>
-                  {energySources[review.proposal.energySource]} Aucun ajustement automatique lié au sport ou
-                  au poids futur.
+                  {energySources[review.proposal.energySource]} Aucun ajustement automatique lié au poids
+                  futur.
                 </p>
               </div>
             </details>
@@ -367,7 +330,6 @@ export function AssistedTargets({
                         setReview(undefined)
                         setEligible(false)
                         setJournal(false)
-                        setSessionId('')
                       },
                     )
                   }

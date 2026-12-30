@@ -2,29 +2,13 @@ export const nutrients = ['kcal', 'protein', 'carbs', 'fat', 'fiber', 'water'] a
 export type Nutrient = (typeof nutrients)[number]
 export type Values = Partial<Record<Nutrient, string>>
 export type Bounds = Partial<Record<Nutrient, { low?: string; high?: string }>>
+export const profileExportSections = ['meals', 'summaries'] as const
+export function profileToday(timezone: string) {
+  return new Intl.DateTimeFormat('sv-SE', { timeZone: timezone }).format(new Date())
+}
+
 export const healthNoticeVersion = 'v1'
 export type HealthJournalStatus = 'unavailable' | 'disabled' | 'enabled' | 'outdated'
-export const siiNoticeVersion = 'v1'
-export const siiTimezoneUnavailable =
-  'Nouvelle saisie SII impossible : le fuseau du profil ne peut pas être résolu de façon fiable. Un fuseau IANA comme Europe/Paris est nécessaire.'
-export const siiNumberFields = ['pain', 'bloating', 'bristol'] as const
-export const siiBooleanFields = ['urgency', 'incomplete'] as const
-export const siiTextFields = ['context', 'note'] as const
-export type SiiSymptoms = Partial<
-  Record<(typeof siiNumberFields)[number], number> &
-    Record<(typeof siiBooleanFields)[number], boolean> &
-    Record<(typeof siiTextFields)[number], string>
->
-export type SiiEntry = SiiSymptoms & { profileId: string; date: string; time: string }
-export type SiiObservation = SiiSymptoms & {
-  id: string
-  profileId: string
-  date: string
-  observedAt: string
-  createdAt: string
-  timezone: string
-  localTime: string
-}
 export type TargetModel = {
   proteinPerKg?: string
   carbsPerKg?: string
@@ -42,7 +26,6 @@ export type AssistedTargetRequest = {
   activityFactor?: string
   energyKcal?: string
   model?: TargetModel
-  sessionId?: string
 }
 export type TargetProvenance =
   | { mode: 'manual' }
@@ -51,7 +34,7 @@ export type TargetProvenance =
       method: 'mifflin-st-jeor-v1'
       weightSource: 'input' | 'journal'
       energySource: 'activity' | 'macros' | 'entered' | 'unchanged'
-      modelSource: 'input' | 'session' | 'none'
+      modelSource?: 'input' | 'none'
       proposed: Nutrient[]
     }
 export type AssistedTargetPreview = {
@@ -73,9 +56,6 @@ export type Profile = {
   targets: Bounds
   restrictions: string[]
   healthJournal: HealthJournalStatus
-  siiJournal: HealthJournalStatus
-  siiConsentId: string | null
-  siiConsentRevision: string | null
   targetProvenance?: TargetProvenance
 }
 export type CiqualProvenance = {
@@ -179,47 +159,11 @@ export type Meal = {
   time: string
   name: string
   version: number
-  status: 'planned' | 'done' | 'partial' | 'skipped'
+  status: 'planned' | 'done' | 'partial' | 'skipped' // 'partial' et 'skipped' sont historiques.
   plan: Line[]
   actual: Line[]
   leftover?: LeftoverPortion
 }
-export const trainingIntensities = ['light', 'moderate', 'high'] as const
-export type TrainingPlan = {
-  name: string
-  sport: string
-  minutes: number
-  sessionType?: string
-  distanceKm?: string
-  elevationM?: number
-  intensity?: (typeof trainingIntensities)[number]
-  sets?: number
-  reps?: number
-  recoverySeconds?: number
-}
-export type Training = TrainingPlan & {
-  id: string
-  profileId: string
-  date: string
-  time: string
-  status: 'planned' | 'done' | 'adapted' | 'cancelled'
-  actualMinutes?: number
-  actualDistanceKm?: string
-  actualElevationM?: number
-  chronoSeconds?: number
-  effort?: number
-  targetModel?: TargetModel
-  note?: string
-}
-export type TrainingTemplate = TrainingPlan & { id: string; profileId: string; time: string }
-export type TrainingRevision = Omit<Training, 'id' | 'profileId'> & { version: number }
-export const trainingGap = { min: 60, max: 720 } as const
-export type TrainingContext = {
-  previous?: Pick<Meal, 'id' | 'version' | 'name' | 'date' | 'time'>
-  next?: Pick<Meal, 'id' | 'version' | 'name' | 'date' | 'time'>
-  snack?: { favoriteId: string; name: string; date: string; time: string; lines: Line[]; revision: string }
-}
-export type TrainingRepeat = { count: number; days: number }
 export type JournalEntry = {
   profileId: string
   date: string
@@ -282,8 +226,6 @@ export type ProfileInsights = {
 }
 export const calendarModes = ['day', 'week', 'month'] as const
 export type CalendarMode = (typeof calendarModes)[number]
-export const calendarKinds = ['meal', 'training'] as const
-export type CalendarKind = (typeof calendarKinds)[number]
 export const calendarWeekdays = [1, 2, 3, 4, 5, 6, 7] as const
 export const calendarBatchLimit = 128
 export const civilDayMs = 86_400_000
@@ -335,10 +277,7 @@ export type Workspace = {
   recipes: Recipe[]
   favorites: Favorite[]
   meals: Meal[]
-  training: (Training & { version: number })[]
   journal: Journal[]
-  siiObservations: SiiObservation[]
-  siiTimezone?: string | null
   summary: Summary | null
   insights: Summary[]
   analysis: ProfileInsights | null
@@ -349,14 +288,6 @@ export type Workspace = {
   calendarSeries?: string[]
   /** Bilans datés du seul profil actif, s’il est affiché avec les repas. */
   calendarNutrition?: { profileId: string; days: Summary[] }
-  trainingDetails?: {
-    profileId: string
-    date: string
-    templates: TrainingTemplate[]
-    gapMinutes: number | null
-    context: Record<string, TrainingContext>
-    history: Record<string, TrainingRevision[]>
-  }
 }
 export type View = {
   profileId?: string
@@ -365,10 +296,8 @@ export type View = {
   to?: string
   original?: boolean
   healthJournal?: true
-  siiJournal?: true
   profileIds?: string[]
   calendarMode?: CalendarMode
-  calendarKind?: CalendarKind | 'all'
 }
 type EntryRef = { id: string; version: number }
 export type WeeklyRepeat = {
@@ -389,7 +318,7 @@ export type Draft<Repeat = { count: number; days: number }> = {
 }
 export type PlanDraft = Draft<{ count: number; days: number } | WeeklyRepeat>
 export type CalendarCopy = {
-  entries: (EntryRef & { kind: CalendarKind })[]
+  entries: EntryRef[]
   from: string
   to: string
   profileId?: string
@@ -403,7 +332,6 @@ export type CalendarMove = EntryRef & {
 export type CalendarPreview = {
   revision: string
   entries: {
-    kind: CalendarKind
     id: string
     name: string
     profileId: string
@@ -452,36 +380,15 @@ export type Command =
       key: string
     }
   | { type: 'consumeLeftover'; id: string; version: number; parts: string }
-  | { type: 'actual'; id: string; version: number; status: Meal['status']; lines: Line[] }
+  | { type: 'actual'; id: string; version: number; status: 'done'; lines: Line[] }
   | { type: 'reschedule'; id: string; version: number; date: string; time: string }
   | { type: 'deleteMeal'; id: string; version: number }
   | { type: 'undo'; groupId: string }
   | { type: 'water'; profileId: string; date: string; ml: number }
-  | { type: 'close'; profileId: string; date: string; closed: boolean; skipOpen: boolean }
-  | {
-      type: 'training'
-      entry: Omit<Training, 'id'>
-      id?: string
-      expectedVersion?: number
-      repeat?: TrainingRepeat
-      noteConsent?: true
-    }
-  | ({ type: 'saveTrainingTemplate' } & EntryRef)
-  | { type: 'deleteTrainingTemplate'; id: string; profileId: string }
-  | { type: 'trainingGap'; profileId: string; minutes: number | null }
-  | ({ type: 'confirmTrainingSnack'; revision: string; key: string } & EntryRef)
+  | { type: 'close'; profileId: string; date: string; closed: boolean }
   | { type: 'enableHealthJournal'; profileId: string; noticeVersion: typeof healthNoticeVersion }
   | { type: 'withdrawHealthJournal'; profileId: string }
   | { type: 'journal'; entry: JournalEntry }
-  | {
-      type: 'enableSiiJournal'
-      profileId: string
-      noticeVersion: typeof siiNoticeVersion
-      accepted: true
-      expectedConsentRevision: string
-    }
-  | { type: 'withdrawSiiJournal'; profileId: string; consentId: string }
-  | { type: 'recordSiiObservation'; consentId: string; entry: SiiEntry }
   | { type: 'shopping'; key: string; checked: boolean; stock: string }
   | { type: 'deleteProfile'; profileId: string; confirmation: string; password: string }
 export type Feedback = {

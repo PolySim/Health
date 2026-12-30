@@ -1,29 +1,4 @@
 .workspace {
-  & .training-start {
-    max-width: 48rem;
-  }
-  & .training-start .w-panel {
-    padding: 0;
-    border: 0;
-  }
-  & .training-start form.w-stack {
-    gap: 14px;
-  }
-  @media (min-width: 740px) {
-    & .training-start form:has(#seance) {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      & > * {
-        grid-column: 1/-1;
-      }
-      & > label:first-of-type,
-      & > .w-fields:first-of-type {
-        grid-column: auto;
-      }
-      & > .w-fields:nth-of-type(2) {
-        grid-template-columns: repeat(3, minmax(0, 1fr));
-      }
-    }
-  }
   & .entry-sheet > .w-panel {
     background: white;
     border: 0;
@@ -48,18 +23,17 @@
   }
   & .entry-bounds .w-bounds + .w-bounds,
   & .entry-review li + li,
-  & .entry-revisions li + li,
   & .entry-lines .w-line + .w-line,
   & .w-planner .w-prep li + li {
     border-top: 1px solid var(--line);
   }
-  & :is(.entry-review ul, .entry-revisions) {
+  & .entry-review ul {
     list-style: none;
     margin: 0;
     padding: 0;
     font-variant-numeric: tabular-nums;
   }
-  & :is(.entry-review, .entry-revisions) li {
+  & .entry-review li {
     padding-block: 9px;
   }
   & .entry-index {
@@ -91,25 +65,6 @@
     font-variant-numeric: tabular-nums;
     background: none;
     padding: 0;
-  }
-  & .entry-state {
-    color: var(--muted);
-    font-weight: 500;
-    font-size: 1rem;
-  }
-  & .entry-sheet .w-sii-values > div:not(:has(.w-sii-free)) {
-    display: grid;
-    grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
-    gap: 12px;
-    align-items: baseline;
-  }
-  & .entry-sheet .w-sii-values dt {
-    font-weight: 400;
-    color: var(--muted);
-  }
-  & .entry-sheet .w-sii-values dd:not(.w-sii-free) {
-    text-align: end;
-    font-variant-numeric: tabular-nums;
   }
   & .entry-lines {
     gap: 12px;

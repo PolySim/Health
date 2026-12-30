@@ -8,9 +8,7 @@ import {
   ChevronLeft,
   ChevronRight,
   CirclePlus,
-  Dumbbell,
   LogOut,
-  NotebookPen,
   Settings,
   Sun,
   X,
@@ -21,8 +19,6 @@ import type { Props, Run } from './ui/common'
 import { FoodForm, Library, Profiles } from './ui/forms'
 import { Planner } from './ui/meals'
 import { Calendar, Day, Insights } from './ui/overview'
-import { SiiJournal } from './ui/sii-journal'
-import { TrainingActivities } from './ui/training'
 
 const links = [
   ['today', 'Aujourd’hui', Sun],
@@ -30,8 +26,6 @@ const links = [
   ['add', 'Ajouter', CirclePlus],
   ['library', 'Bibliothèque', BookOpen],
   ['insights', 'Bilan', ChartNoAxesCombined],
-  ['training', 'Séances', Dumbbell],
-  ['journal', 'Journal SII', NotebookPen],
   ['settings', 'Réglages', Settings],
 ] as const
 
@@ -189,7 +183,7 @@ function Workspace({ data, view, page, go, send, account, signOut, settingsExtra
                 )
               )}
             </div>
-            <header className={`w-between w-context${screen === 'journal' ? ' w-sii-context' : ''}`}>
+            <header className="w-between w-context">
               <h1 ref={heading} tabIndex={-1}>
                 {!people.length && !data.profiles.length
                   ? 'Bienvenue dans votre foyer'
@@ -275,18 +269,6 @@ function Workspace({ data, view, page, go, send, account, signOut, settingsExtra
                 </>
               ) : screen === 'library' ? (
                 <Library data={data} run={run} />
-              ) : screen === 'training' ? (
-                <TrainingActivities {...context} />
-              ) : screen === 'journal' ? (
-                <SiiJournal
-                  key={context.profile.siiConsentId}
-                  profile={context.profile}
-                  date={date}
-                  observations={data.siiObservations}
-                  timezone={data.siiTimezone}
-                  run={run}
-                  settings={() => navigate('settings')}
-                />
               ) : screen === 'calendar' ? (
                 <Calendar {...context} />
               ) : screen === 'insights' ? (

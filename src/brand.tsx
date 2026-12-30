@@ -35,7 +35,7 @@ export function Cover() {
           <path d="M0 0H420" stroke="#fffaf0" strokeWidth="5" />
         </g>
       </svg>
-      <div className="cover-caption">Nutrition et sport</div>
+      <div className="cover-caption">Repas et nutrition</div>
     </div>
   )
 }

@@ -458,21 +458,6 @@ body:has(.workspace) {
     color: var(--accent);
     text-decoration: underline;
   }
-  & .w-sii-values {
-    display: grid;
-    gap: 8px;
-    margin: 0;
-  }
-  & .w-sii-values dt {
-    font-weight: 600;
-  }
-  & .w-sii-values dd {
-    margin: 2px 0 0;
-    overflow-wrap: anywhere;
-  }
-  & .w-sii-free {
-    white-space: pre-wrap;
-  }
   & .w-entry {
     border-top: 1px solid var(--line);
     padding: 18px 0 0;

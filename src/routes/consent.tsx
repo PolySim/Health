@@ -101,13 +101,13 @@ function Invitation({
     <>
       <h1>Participer au foyer</h1>
       <p>
-        Votre nom ou pseudonyme, vos portions, objectifs et séances seront accessibles au titulaire du compte
-        qui vous a invité. Ces données servent à organiser ses repas et à suivre votre planning.
+        Votre nom ou pseudonyme, vos portions et vos objectifs seront accessibles au titulaire du compte qui
+        vous a invité. Ces données servent à organiser ses repas et à suivre votre planning.
       </p>
       <p>
-        Les données digestives et de santé ne sont pas activées. Après votre accord, un lien personnel vous
-        permettra de télécharger vos données, de retirer votre accord ou d’effacer votre profil sans passer
-        par le titulaire.
+        Le journal de santé n’est pas activé. Après votre accord, un lien personnel vous permettra de
+        télécharger vos données, de retirer votre accord ou d’effacer votre profil sans passer par le
+        titulaire.
       </p>
       {token ? (
         <form
@@ -243,8 +243,8 @@ function Rights({ token }: { token: string }) {
             </p>
           )}
           <p>
-            Le fichier JSON contient vos portions, bilans, objectifs et séances, sans les noms, le texte libre
-            ni les données des autres profils.
+            Le fichier JSON contient vos portions, bilans et objectifs, sans les noms, le texte libre ni les
+            données des autres profils.
           </p>
           <button type="button" disabled={busy} onClick={() => void act({ action: 'export' })}>
             Télécharger mes données (JSON)

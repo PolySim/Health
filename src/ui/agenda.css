@@ -19,7 +19,7 @@
   & .ag-tools {
     display: grid;
     align-items: end;
-    grid-template-columns: 9rem 13rem 1fr;
+    grid-template-columns: 9rem minmax(0, 1fr);
     gap: 8px 16px;
   }
   & .ag-tools fieldset {
@@ -239,7 +239,7 @@
 @container agenda (width < 46rem) {
   .workspace .agenda {
     & .ag-tools {
-      grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr);
+      grid-template-columns: minmax(0, 1fr);
       gap: 4px 8px;
     }
     & .ag-tools fieldset {

@@ -1,4 +1,5 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 import { Decimal } from 'decimal.js'
 import type { PoolClient, QueryResultRow } from 'pg'
 import {
@@ -7,8 +8,6 @@ import {
   civilWeekday,
   shiftCivilDate,
   healthNoticeVersion,
-  siiNoticeVersion,
-  siiTimezoneUnavailable,
   inactiveCompositionRefs,
   type CalendarCopy,
   type CalendarMove,
@@ -25,18 +24,13 @@ import {
   type FoodVersion,
   type Journal,
   type JournalEntry,
-  type SiiObservation,
   type LeftoverBatch,
   type Line,
+  profileToday,
   type Meal,
   type Profile,
   type Recipe,
   type Summary,
-  type Training,
-  type TrainingPlan,
-  type TrainingTemplate,
-  type TrainingContext,
-  type TrainingRevision,
   type View,
   type Workspace,
 } from '../contracts'
@@ -73,14 +67,11 @@ import { ciqualSnapshot, searchCiqualPage } from './workspace-catalog'
 import { proposeTargets } from './workspace-targets'
 
 export { commandSchema, viewSchema } from './workspace-schema'
-export const consentNoticeVersion = 'v1'
-const consentPurpose = 'household_nutrition_training'
+export const consentNoticeVersion = 'v2'
+const consentPurpose = 'household_nutrition'
 const healthPurpose = 'personal_health_journal'
 const healthUnavailable = 'Le journal de santé est réservé à votre propre profil.'
 const healthDisabled = 'Activez le journal de santé dans les paramètres avant de saisir une observation.'
-const siiUnavailable = 'Le journal SII est réservé à votre propre profil.'
-const staleSiiConsent = 'L’accord SII a changé ou a été retiré. Rechargez la page avant de réessayer.'
-const siiDisabled = 'Activez le journal SII dans les Réglages avant de saisir une observation.'
 const scoreVersion = 'v1'
 const dateError = 'Période invalide (366 jours au maximum).'
 const unavailable = 'Élément introuvable ou indisponible.'
@@ -231,11 +222,8 @@ async function settingsAt(db: PoolClient, owner: string, profileId: string, date
   )
 }
 
-// Une acceptation puis son retrait comptent chacun comme une nouvelle révision.
-// Tant que le profil existe, ses accords sont conservés : aucun tri par horloge n’est nécessaire.
-const siiConsentState = `SELECT (count(*) + count(revoked_at))::text AS revision,
-  max(id::text) FILTER (WHERE active) AS id, max(notice_version) FILTER (WHERE active) AS notice_version
-  FROM public.cadence_sii_consents`
+const visibleProvenance = `CASE WHEN provenance->>'modelSource' = 'session'
+  THEN provenance - 'modelSource' ELSE provenance END`
 
 async function profilesAt(db: PoolClient, owner: string, date: string) {
   return rows<Profile>(
@@ -244,20 +232,14 @@ async function profilesAt(db: PoolClient, owner: string, date: string) {
     coalesce(s.targets,'{}'::jsonb) AS targets, coalesce(s.restrictions,'[]'::jsonb) AS restrictions,
     coalesce(s.provenance,'{"mode":"manual"}'::jsonb) AS "targetProvenance",
     CASE WHEN p.origin <> 'self' THEN 'unavailable' WHEN c.id IS NULL THEN 'disabled'
-      WHEN c.notice_version = $3 THEN 'enabled' ELSE 'outdated' END AS "healthJournal",
-    CASE WHEN p.origin <> 'self' THEN 'unavailable' WHEN si.id IS NULL THEN 'disabled'
-      WHEN si.notice_version = $4 THEN 'enabled' ELSE 'outdated' END AS "siiJournal",
-    si.id AS "siiConsentId", si.revision AS "siiConsentRevision"
+      WHEN c.notice_version = $3 THEN 'enabled' ELSE 'outdated' END AS "healthJournal"
     FROM public.cadence_profiles p LEFT JOIN LATERAL (
-      SELECT targets,restrictions,provenance FROM public.cadence_profile_settings s
+      SELECT targets,restrictions,${visibleProvenance} AS provenance FROM public.cadence_profile_settings s
       WHERE s.owner_id=$1 AND s.profile_id=p.id AND s.date <= $2 ORDER BY s.date DESC,s.version DESC LIMIT 1
     ) s ON true LEFT JOIN public.cadence_health_consents c
       ON c.owner_id=p.owner_id AND c.profile_id=p.id AND c.active
-    LEFT JOIN LATERAL (
-      ${siiConsentState} WHERE owner_id=p.owner_id AND profile_id=p.id
-    ) si ON p.origin = 'self'
     WHERE p.owner_id=$1 AND p.withdrawn_at IS NULL ORDER BY p.created_at,p.id`,
-    [owner, date, healthNoticeVersion, siiNoticeVersion],
+    [owner, date, healthNoticeVersion],
   )
 }
 
@@ -500,238 +482,6 @@ function checkPreparedOn(batch: LeftoverBatch, date: string) {
     fail('Choisissez une date à partir de la préparation du lot.')
 }
 
-const trainingColumns =
-  'id,profile_id AS "profileId",date::text AS date,left(time::text,5) AS time,detail,version'
-const visibleTraining = `NOT EXISTS (SELECT 1 FROM public.cadence_meal_groups g
-  WHERE g.owner_id=t.owner_id AND g.id=t.copy_group_id AND g.undone_at IS NOT NULL)`
-type TrainingRow = Pick<Training, 'id' | 'profileId' | 'date' | 'time'> & {
-  detail: Omit<Training, 'id' | 'profileId' | 'date' | 'time' | 'note'>
-  version: number
-}
-const trainingPlan = ({
-  name,
-  sport,
-  minutes,
-  sessionType,
-  distanceKm,
-  elevationM,
-  intensity,
-  sets,
-  reps,
-  recoverySeconds,
-}: TrainingPlan): TrainingPlan => ({
-  name,
-  sport,
-  minutes,
-  ...(sessionType !== undefined && { sessionType }),
-  ...(distanceKm !== undefined && { distanceKm }),
-  ...(elevationM !== undefined && { elevationM }),
-  ...(intensity !== undefined && { intensity }),
-  ...(sets !== undefined && { sets }),
-  ...(reps !== undefined && { reps }),
-  ...(recoverySeconds !== undefined && { recoverySeconds }),
-})
-
-async function requireTraining(
-  db: PoolClient,
-  owner: string,
-  id: string,
-  version?: number,
-  profileId?: string,
-) {
-  const row =
-    (await first<TrainingRow>(
-      db,
-      `SELECT ${trainingColumns} FROM public.cadence_training t
-    WHERE owner_id=$1 AND id=$2 AND ($3::uuid IS NULL OR profile_id=$3) AND ${visibleTraining}`,
-      [owner, id, profileId ?? null],
-    )) ?? fail(unavailable)
-  if ((await person(db, owner, row.profileId)).withdrawnAt) fail(unavailable)
-  if (version !== undefined && row.version !== version)
-    fail('La séance a changé. Rechargez-la avant de confirmer.')
-  return row
-}
-async function trainingFor(
-  db: PoolClient,
-  owner: string,
-  ids: string[],
-  from: string,
-  to: string,
-): Promise<Workspace['training']> {
-  if (!ids.length) return []
-  return (
-    await rows<TrainingRow>(
-      db,
-      `SELECT ${trainingColumns} FROM public.cadence_training t WHERE owner_id=$1
-    AND profile_id=ANY($2::uuid[]) AND date BETWEEN $3 AND $4 AND ${visibleTraining} ORDER BY date,time,id`,
-      [owner, ids, from, to],
-    )
-  ).map(({ detail, ...row }) => ({ ...detail, ...row }))
-}
-
-const clockMinutes = (time: string) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5))
-const mealTime = (date: string, meal: Pick<Meal, 'date' | 'time'>) =>
-  civilDayOffset(date, meal.date) * 1440 + clockMinutes(meal.time)
-const mealRef = ({ id, version, name, date, time }: Meal) => ({ id, version, name, date, time })
-const timeLabel = (minute: number) =>
-  [Math.floor(minute / 60), minute % 60].map((n) => String(n).padStart(2, '0')).join(':')
-
-async function trainingGapFor(db: PoolClient, owner: string, profileId: string) {
-  return (
-    (
-      await first<{ gap_minutes: number }>(
-        db,
-        `SELECT gap_minutes FROM public.cadence_training_preferences
-    WHERE owner_id=$1 AND profile_id=$2`,
-        [owner, profileId],
-      )
-    )?.gap_minutes ?? null
-  )
-}
-
-async function nearbyTrainingMeals(db: PoolClient, owner: string, profileId: string, date: string) {
-  return (
-    await mealsFor(db, owner, [profileId], shiftDate(date, -1) ?? date, shiftDate(date, 1) ?? date)
-  ).filter((meal) => meal.status !== 'skipped')
-}
-
-function snackCandidate(profileId: string, restrictions: string[], catalog: Catalog, favorites: Favorite[]) {
-  const inactive = inactiveCompositionRefs(catalog.foods, catalog.recipes)
-  for (const { id, name, lines, presets } of favorites) {
-    const portion = presets[profileId] ?? lines
-    try {
-      requireAvailableComposition(portion, inactive)
-      portionTotal(portion, catalog, restrictions, name)
-      return { favoriteId: id, name, lines: portion }
-    } catch (error) {
-      if (!(error instanceof WorkspaceError)) throw error
-    }
-  }
-  return undefined
-}
-
-function contextForTraining(
-  training: Pick<Training, 'date' | 'time' | 'minutes' | 'status' | 'id'> & { version: number },
-  meals: Meal[],
-  gapMinutes: number | null,
-  candidate: () => ReturnType<typeof snackCandidate>,
-): TrainingContext {
-  if (training.status === 'cancelled') return {}
-  const { date, time } = training
-  const start = clockMinutes(time)
-  const end = start + training.minutes
-  const nextIndex = meals.findIndex((meal) => mealTime(date, meal) >= start)
-  const previous = meals[nextIndex < 0 ? meals.length - 1 : nextIndex - 1]
-  const next = meals[nextIndex]
-  const context = { ...(previous && { previous: mealRef(previous) }), ...(next && { next: mealRef(next) }) }
-  if (training.status !== 'planned' || gapMinutes === null || !previous || !next) return context
-  const before = mealTime(date, previous),
-    after = mealTime(date, next)
-  if (after < end || after - before < gapMinutes) return context
-  // Le créneau reste sur la date civile de la séance, hors de la séance. On exige
-  // 15 minutes de chaque côté (repas/séance), puis on choisit le plus grand intervalle.
-  const slots = [
-    { first: Math.max(0, before + 15), last: start - 15 },
-    { first: end + 15, last: Math.min(1439, after - 15) },
-  ].filter(({ first, last }) => first <= last)
-  slots.sort((a, b) => b.last - b.first - (a.last - a.first))
-  const slot = slots[0]
-  const favorite = slot && candidate()
-  if (!slot || !favorite) return context
-  const snack = { ...favorite, date, time: timeLabel(Math.floor((slot.first + slot.last) / 2)) }
-  return {
-    ...context,
-    snack: { ...snack, revision: digest(json([training.id, training.version, gapMinutes, context, snack])) },
-  }
-}
-
-async function trainingDetails(
-  db: PoolClient,
-  owner: string,
-  profile: Profile,
-  date: string,
-  training: Workspace['training'],
-  catalog: Catalog,
-  favorites: Favorite[],
-  closed: boolean,
-): Promise<NonNullable<Workspace['trainingDetails']>> {
-  const profileId = profile.id
-  const templates = (
-    await rows<{ id: string; time: string; detail: TrainingPlan }>(
-      db,
-      `SELECT id,left(time::text,5) AS time,detail FROM public.cadence_training_templates
-      WHERE owner_id=$1 AND profile_id=$2 ORDER BY created_at,id`,
-      [owner, profileId],
-    )
-  ).map(({ detail, ...row }): TrainingTemplate => ({ ...detail, ...row, profileId }))
-  const gapMinutes = await trainingGapFor(db, owner, profileId)
-  const sessions = training.filter((entry) => entry.profileId === profileId && entry.date === date)
-  const history: Record<string, TrainingRevision[]> = {}
-  const context: Record<string, TrainingContext> = {}
-  if (sessions.length) {
-    const revisions = await rows<{
-      id: string
-      version: number
-      date: string
-      time: string
-      detail: TrainingRow['detail']
-      note: string | null
-    }>(
-      db,
-      `SELECT h.training_id AS id,h.version,h.date::text,left(h.time::text,5) AS time,h.detail,n.note
-      FROM public.cadence_training_history h LEFT JOIN public.cadence_training_notes n
-        ON $3::boolean AND n.owner_id=h.owner_id AND n.training_id=h.training_id AND n.version=h.version
-      WHERE h.owner_id=$1 AND h.training_id=ANY($2::uuid[]) ORDER BY h.version DESC`,
-      [owner, sessions.map(({ id }) => id), profile.healthJournal === 'enabled'],
-    )
-    for (const { id, detail, note, ...revision } of revisions)
-      (history[id] ??= []).push({ ...detail, ...revision, ...(note !== null && { note }) })
-    const meals = await nearbyTrainingMeals(db, owner, profileId, date)
-    let candidate: ReturnType<typeof snackCandidate> | null = null
-    for (const session of sessions) {
-      context[session.id] = contextForTraining(session, meals, closed ? null : gapMinutes, () =>
-        candidate === null
-          ? (candidate = snackCandidate(profileId, profile.restrictions, catalog, favorites) ?? undefined)
-          : candidate,
-      )
-    }
-  }
-  return { templates, gapMinutes, context, history, profileId, date }
-}
-
-async function confirmTrainingSnack(
-  db: PoolClient,
-  owner: string,
-  cmd: Extract<Command, { type: 'confirmTrainingSnack' }>,
-) {
-  const session = await requireTraining(db, owner, cmd.id, cmd.version)
-  const { profileId, date } = session
-  await requireOpen(db, owner, profileId, date)
-  const meals = await nearbyTrainingMeals(db, owner, profileId, date)
-  const gap = await trainingGapFor(db, owner, profileId)
-  const { restrictions } = await settingsAt(db, owner, profileId, date)
-  const catalog = await catalogFor(db, owner)
-  const favorites = await favoritesFor(db, owner)
-  const { snack } = contextForTraining({ ...session.detail, ...session }, meals, gap, () =>
-    snackCandidate(profileId, restrictions, catalog, favorites),
-  )
-  if (!snack || snack.revision !== cmd.revision)
-    return fail('La collation proposée a changé. Rechargez la séance avant de confirmer.')
-  return plan(
-    db,
-    owner,
-    {
-      name: snack.name,
-      date: snack.date,
-      time: snack.time,
-      allowExisting: false,
-      portions: [{ profileId, lines: snack.lines }],
-      mode: 'suggestion',
-    },
-    cmd.key,
-  )
-}
-
 async function journalFor(db: PoolClient, owner: string, profileId: string, from: string, to: string) {
   const records = await rows<{ entry: Journal }>(
     db,
@@ -741,37 +491,6 @@ async function journalFor(db: PoolClient, owner: string, profileId: string, from
     FROM public.cadence_journal WHERE owner_id=$1 AND profile_id=$2 AND date BETWEEN $3 AND $4
     ORDER BY date,created_at,id`,
     [owner, profileId, from, to],
-  )
-  return records.map(({ entry }) => entry)
-}
-
-async function resolveSiiTimezone(db: PoolClient, profileTimezone: string) {
-  const zone = await first<{ timezone: string | null }>(
-    db,
-    'SELECT public.cadence_sii_timezone($1) AS timezone',
-    [profileTimezone],
-  )
-  if (!zone?.timezone) return null
-  try {
-    new Intl.DateTimeFormat('fr-FR', { timeZone: zone.timezone })
-    return zone.timezone
-  } catch {
-    return null
-  }
-}
-
-async function siiFor(db: PoolClient, owner: string, profileId: string, date: string) {
-  const records = await rows<{ entry: SiiObservation }>(
-    db,
-    `SELECT jsonb_strip_nulls(jsonb_build_object(
-      'id', id, 'profileId', profile_id, 'date', date, 'observedAt', observed_at,
-      'createdAt', created_at, 'timezone', timezone,
-      'localTime', to_char(observed_at AT TIME ZONE timezone, 'HH24:MI'),
-      'pain', pain, 'bloating', bloating, 'bristol', bristol, 'urgency', urgency,
-      'incomplete', incomplete, 'context', context, 'note', note)) AS entry
-    FROM public.cadence_sii_observations WHERE owner_id=$1 AND profile_id=$2 AND date=$3
-    ORDER BY observed_at,created_at,id`,
-    [owner, profileId, date],
   )
   return records.map(({ entry }) => entry)
 }
@@ -832,7 +551,7 @@ async function summariesFor(
 export async function getWorkspace(userId: string, view: View): Promise<Workspace> {
   const parsed = viewSchema.safeParse(view)
   if (!parsed.success) return fail('Vue invalide. Vérifiez la date, la période et les profils.')
-  const { date, profileId, profileIds, original = false, calendarMode, calendarKind } = parsed.data
+  const { date, profileId, profileIds, original = false, calendarMode } = parsed.data
   const { from, to } = calendarMode
     ? calendarRange(date, calendarMode)
     : { from: parsed.data.from ?? date, to: parsed.data.to ?? date }
@@ -844,15 +563,13 @@ export async function getWorkspace(userId: string, view: View): Promise<Workspac
     const ids = active.filter((p) => !filter || profileIds?.includes(p.id)).map(({ id }) => id)
     const catalog = await catalogFor(db, userId)
     const favorites = await favoritesFor(db, userId)
-    const meals = calendarMode && calendarKind === 'training' ? [] : await mealsFor(db, userId, ids, from, to)
+    const meals = await mealsFor(db, userId, ids, from, to)
     const leftovers = await rows<LeftoverBatch>(
       db,
       `SELECT ${batchColumns} FROM public.cadence_leftover_batches r
       WHERE owner_id=$1 ORDER BY created_at DESC,id`,
       [userId],
     )
-    const training =
-      calendarMode && calendarKind === 'meal' ? [] : await trainingFor(db, userId, ids, from, to)
     const calendarSeries = calendarMode ? await movableSeries(db, userId, meals) : undefined
     const journal =
       parsed.data.healthJournal &&
@@ -861,10 +578,6 @@ export async function getWorkspace(userId: string, view: View): Promise<Workspac
       ids.includes(selected.id)
         ? await journalFor(db, userId, selected.id, from, to)
         : []
-    const siiProfile =
-      parsed.data.siiJournal && !calendarMode && selected?.siiJournal === 'enabled' ? selected : undefined
-    const siiObservations = siiProfile ? await siiFor(db, userId, siiProfile.id, date) : []
-    const siiTimezone = siiProfile ? await resolveSiiTimezone(db, siiProfile.timezone) : null
     const states = calendarMode
       ? []
       : await rows<ShoppingState>(
@@ -877,7 +590,7 @@ export async function getWorkspace(userId: string, view: View): Promise<Workspac
     let summary: Summary | null = null
     let insights: Summary[] = []
     let analysis: Workspace['analysis'] = null
-    if (calendarMode && calendarKind !== 'training' && selected && ids.includes(selected.id)) {
+    if (calendarMode && selected && ids.includes(selected.id)) {
       const own = meals.filter((meal) => meal.profileId === selected.id)
       const mealDates = new Set(own.map((meal) => meal.date))
       const days = await summariesFor(db, userId, selected.id, from, to, own, catalog, date)
@@ -919,36 +632,19 @@ export async function getWorkspace(userId: string, view: View): Promise<Workspac
           date >= from && date <= to ? date : undefined,
         )
     }
-    const details =
-      !calendarMode && selected && ids.includes(selected.id)
-        ? await trainingDetails(
-            db,
-            userId,
-            selected,
-            date,
-            training,
-            catalog,
-            favorites,
-            summary?.closed ?? false,
-          )
-        : undefined
     const flags = await household(db, userId)
     return {
       profiles,
       ...catalog,
       favorites,
       meals,
-      training,
       journal,
-      siiObservations,
-      ...(siiProfile && { siiTimezone }),
       summary,
       insights,
       analysis,
       leftovers,
       ...(calendarSeries && { calendarSeries }),
       ...(calendarNutrition && { calendarNutrition }),
-      ...(details && { trainingDetails: details }),
       shopping: calendarMode ? [] : buildShopping(meals, catalog, states, original),
       ...(flags?.ciqual_available && { ciqualAvailable: true }),
       demoAvailable: demoEnabled() && profiles.length === 0 && !flags?.demo_loaded && !flags?.self_created,
@@ -1040,6 +736,10 @@ async function preview(db: PoolClient, owner: string, draft: PlanDraft): Promise
   }
 }
 
+function requireConsumable(date: string, timezone: string) {
+  if (date > profileToday(timezone)) fail('Un repas à venir doit être planifié.')
+}
+
 async function plan(
   db: PoolClient,
   owner: string,
@@ -1065,8 +765,7 @@ async function plan(
     if (draft.repeat || draft.portions.length !== 1 || draft.mode === 'suggestion')
       fail('Choisissez un seul repas et un seul profil.')
     const profile = await person(db, owner, draft.portions[0]!.profileId)
-    const today = new Intl.DateTimeFormat('sv-SE', { timeZone: profile.timezone }).format(new Date())
-    if (draft.date > today) fail('Un repas à venir doit être planifié.')
+    requireConsumable(draft.date, profile.timezone)
   }
   const { dates, conflicts, totals } = await checkDraft(db, owner, draft)
   if (conflicts.length)
@@ -1109,7 +808,7 @@ async function plan(
 }
 
 type CalendarRow = CalendarPreview['entries'][number]
-const slot = ({ kind, profileId, date, time }: CalendarRow) => `${kind}:${profileId}:${date}:${time}`
+const slot = ({ profileId, date, time }: CalendarRow) => `${profileId}:${date}:${time}`
 const calendarChanged = 'Le calendrier a changé. Créez un nouvel aperçu avant de confirmer.'
 const displayCalendar = (entries: CalendarRow[], revisionData: unknown): CalendarPreview => ({
   entries,
@@ -1127,54 +826,34 @@ async function calendarOccupants(
   return rows<{ index: number; id: string; version: number }>(
     db,
     `WITH desired AS (
-    SELECT * FROM jsonb_to_recordset($2::jsonb) d(index int, kind text, "profileId" uuid, date date, time time)
+    SELECT * FROM jsonb_to_recordset($2::jsonb) d(index int, "profileId" uuid, date date, time time)
   ) SELECT d.index,m.id,m.version FROM desired d JOIN public.cadence_meals m
-    ON d.kind='meal' AND m.owner_id=$1 AND m.profile_id=d."profileId" AND m.date=d.date AND m.time=d.time
-    WHERE NOT m.deleted AND NOT (m.id=ANY($3::uuid[]))
-  UNION ALL SELECT d.index,t.id,t.version FROM desired d JOIN public.cadence_training t
-    ON d.kind='training' AND t.owner_id=$1 AND t.profile_id=d."profileId" AND t.date=d.date AND t.time=d.time
-    WHERE ${visibleTraining} ORDER BY index,id`,
+    ON m.owner_id=$1 AND m.profile_id=d."profileId" AND m.date=d.date AND m.time=d.time
+    WHERE NOT m.deleted AND NOT (m.id=ANY($3::uuid[])) ORDER BY d.index,m.id`,
     [owner, json(entries.map((entry, index) => ({ ...entry, index }))), excluding],
   )
 }
 
 async function checkCalendarCopy(db: PoolClient, owner: string, draft: CalendarCopy) {
-  const catalog = draft.entries.some((e) => e.kind === 'meal') ? await catalogFor(db, owner) : undefined
+  const catalog = await catalogFor(db, owner)
   const entries: CalendarRow[] = []
-  const copies: ({ plan: Line[] } | { detail: TrainingRow['detail'] })[] = []
+  const copies: Line[][] = []
   for (const ref of draft.entries) {
-    const source =
-      ref.kind === 'meal'
-        ? await requireMeal(db, owner, ref.id, ref.version)
-        : ((await first<TrainingRow>(
-            db,
-            `SELECT ${trainingColumns} FROM public.cadence_training t
-          WHERE owner_id=$1 AND id=$2 AND ${visibleTraining}`,
-            [owner, ref.id],
-          )) ?? fail(unavailable))
-    if (source.version !== ref.version) fail(calendarChanged)
-    const sourcePerson = await person(db, owner, source.profileId)
-    if (sourcePerson.withdrawnAt) fail(unavailable)
+    const source = await requireMeal(db, owner, ref.id, ref.version)
     if (source.date < draft.from) fail('La date de départ doit précéder les entrées à copier.')
     const date = shiftDate(draft.to, civilDayOffset(draft.from, source.date)) ?? fail(dateError)
     const profileId = draft.profileId ?? source.profileId
     const recipient = await person(db, owner, profileId)
     if (recipient.withdrawnAt) fail(unavailable)
     await requireOpen(db, owner, profileId, date)
-    if ('plan' in source) {
-      if (source.status !== 'planned' || source.leftover || !source.plan.length)
-        fail('Seuls les repas prévus hors restes réservés sont copiables dans un lot.')
-      const settings = await settingsAt(db, owner, profileId, date)
-      portionTotal(source.plan, catalog!, settings.restrictions)
-      copies.push({ plan: source.plan })
-    } else {
-      if (source.detail.status !== 'planned') fail('Seules les séances prévues sont copiables dans un lot.')
-      copies.push({ detail: { ...trainingPlan(source.detail), status: 'planned' } })
-    }
+    if (source.status !== 'planned' || source.leftover || !source.plan.length)
+      fail('Seuls les repas prévus hors restes réservés sont copiables dans un lot.')
+    const settings = await settingsAt(db, owner, profileId, date)
+    portionTotal(source.plan, catalog, settings.restrictions)
+    copies.push(source.plan)
     entries.push({
-      kind: ref.kind,
-      id: ref.id,
-      name: 'name' in source ? source.name : source.detail.name,
+      id: source.id,
+      name: source.name,
       profileId,
       sourceProfileId: source.profileId,
       fromDate: source.date,
@@ -1231,21 +910,13 @@ async function confirmCalendarCopy(
     [owner, groupId, copies.length],
   )
   for (const [i, entry] of preview.entries.entries()) {
-    const copy = copies[i]!
     const { profileId, date, time, name } = entry
-    if ('plan' in copy)
-      await db.query(
-        `INSERT INTO public.cadence_meals
+    await db.query(
+      `INSERT INTO public.cadence_meals
       (owner_id,id,profile_id,group_id,occurrence_date,occurrence_slot,date,time,name,version,status,plan,actual)
       VALUES ($1,$2,$3,$4,$5,$6,$5,$7,$8,1,'planned',$9,'[]'::jsonb)`,
-        [owner, randomUUID(), profileId, groupId, date, i + 1, time, name, json(copy.plan)],
-      )
-    else
-      await db.query(
-        `INSERT INTO public.cadence_training (owner_id,id,profile_id,copy_group_id,date,time,version,detail)
-      VALUES ($1,$2,$3,$4,$5,$6,1,$7)`,
-        [owner, randomUUID(), profileId, groupId, date, time, json(copy.detail)],
-      )
+      [owner, randomUUID(), profileId, groupId, date, i + 1, time, name, json(copies[i])],
+    )
   }
   await db.query(
     'INSERT INTO public.cadence_plan_keys (owner_id,key_digest,request_digest,group_id) VALUES ($1,$2,$3,$4)',
@@ -1294,7 +965,6 @@ async function checkCalendarMove(db: PoolClient, owner: string, draft: CalendarM
     const settings = await settingsAt(db, owner, meal.profileId, date)
     portionTotal(entry.plan, catalog, settings.restrictions)
     entries.push({
-      kind: 'meal',
       id: entry.id,
       name: entry.name,
       profileId: meal.profileId,
@@ -1459,36 +1129,28 @@ async function consumeLeftover(
 ) {
   const meal = await requireMeal(db, owner, cmd.id, cmd.version)
   const leftover = meal.leftover ?? fail(unavailable)
+  requireConsumable(meal.date, (await person(db, owner, meal.profileId)).timezone)
   await requireOpen(db, owner, meal.profileId, meal.date)
   if (meal.status !== 'planned')
     fail('Ce reste a déjà été traité. Seuls les restes encore prévus sont modifiables.')
-  const parts = new Decimal(cmd.parts)
-  if (parts.gt(leftover.parts)) fail('Le réel ne peut pas dépasser les parts réservées.')
-  const status = parts.isZero() ? 'skipped' : parts.eq(leftover.parts) ? 'done' : 'partial'
-  const actual =
-    status === 'skipped'
-      ? []
-      : status === 'done'
-        ? meal.plan
-        : scaleBatchIngredients((await requireBatch(db, owner, leftover.batchId)).ingredients, cmd.parts)
-  if (actual.length) {
-    const settings = await settingsAt(db, owner, meal.profileId, meal.date)
-    portionTotal(actual, await catalogFor(db, owner), settings.restrictions)
-  }
+  if (!new Decimal(cmd.parts).eq(leftover.parts))
+    fail('Enregistrez les parts réservées ou retirez le repas et réservez une autre quantité.')
+  const settings = await settingsAt(db, owner, meal.profileId, meal.date)
+  portionTotal(meal.plan, await catalogFor(db, owner), settings.restrictions)
   const changed = await db.query(
-    `UPDATE public.cadence_meals SET version=version+1,status=$4,actual=$5::jsonb,leftover_consumed_parts=$6
+    `UPDATE public.cadence_meals SET version=version+1,status='done',actual=plan,leftover_consumed_parts=leftover_parts
     WHERE owner_id=$1 AND id=$2 AND version=$3 AND NOT deleted`,
-    [owner, meal.id, meal.version, status, json(actual), cmd.parts],
+    [owner, meal.id, meal.version],
   )
   if (changed.rowCount !== 1) fail(stale)
-  return ok(status === 'skipped' ? 'Reste ignoré, parts libérées.' : 'Reste consommé enregistré.')
+  return ok('Reste consommé enregistré.')
 }
 
 async function undo(db: PoolClient, owner: string, groupId: string): Promise<Feedback> {
   const group =
-    (await first<{ occurrence_count: number; undone_at: Date | null; calendar_copy: boolean }>(
+    (await first<{ occurrence_count: number; undone_at: Date | null }>(
       db,
-      'SELECT occurrence_count,undone_at,calendar_copy FROM public.cadence_meal_groups WHERE owner_id=$1 AND id=$2',
+      'SELECT occurrence_count,undone_at FROM public.cadence_meal_groups WHERE owner_id=$1 AND id=$2',
       [owner, groupId],
     )) ?? fail(unavailable)
   if (group.undone_at) return ok('Ce lot est déjà annulé.')
@@ -1514,18 +1176,7 @@ async function undo(db: PoolClient, owner: string, groupId: string): Promise<Fee
     WHERE m.owner_id=$1 AND m.group_id=$2`,
     [owner, groupId],
   )
-  if (group.calendar_copy)
-    entries.push(
-      ...(await rows<(typeof entries)[number]>(
-        db,
-        `SELECT t.version,t.detail->>'status' AS status,false AS deleted,p.archived,coalesce(j.closed,false) AS closed
-    FROM public.cadence_training t JOIN public.cadence_profiles p ON p.owner_id=$1 AND p.id=t.profile_id
-    LEFT JOIN LATERAL (SELECT closed FROM public.cadence_day_revisions j WHERE j.owner_id=$1 AND j.profile_id=p.id
-      AND j.date=t.date ORDER BY version DESC LIMIT 1) j ON true
-    WHERE t.owner_id=$1 AND t.copy_group_id=$2`,
-        [owner, groupId],
-      )),
-    )
+  // Un ancien lot mixte ne s’annule pas partiellement : ses repas restent modifiables individuellement.
   if (
     entries.length !== group.occurrence_count ||
     entries.some((m) => m.version !== 1 || m.status !== 'planned' || m.deleted || m.archived || m.closed)
@@ -1701,27 +1352,18 @@ async function changeMeal(
   switch (command.type) {
     case 'actual': {
       if (meal.leftover) fail('Saisissez le réel en parts pour un reste réservé.')
-      if (
-        command.status === 'planned' &&
-        (await first(
-          db,
-          `SELECT 1 FROM public.cadence_meal_history
-        WHERE owner_id=$1 AND meal_id=$2 AND status IN ('done','partial') LIMIT 1`,
-          [owner, meal.id],
-        ))
-      ) {
-        fail('Un repas réalisé ne peut pas redevenir une entrée déplaçable. Corrigez le réel sur place.')
-      }
-      if (command.status === 'planned' || command.lines.length) {
-        const settings = await settingsAt(db, owner, meal.profileId, meal.date)
-        const catalog = await catalogFor(db, owner)
-        const lines = command.status === 'planned' ? meal.plan : command.lines
-        requireAvailableComposition(lines, inactiveCompositionRefs(catalog.foods, catalog.recipes), [
-          ...meal.plan,
-          ...meal.actual,
-        ])
-        portionTotal(lines, catalog, settings.restrictions)
-      }
+      if (meal.status === 'skipped')
+        fail('Ce repas historique n’a pas été consommé. Ajoutez un nouveau repas.')
+      if (meal.status === 'partial' && isDeepStrictEqual(command.lines, meal.actual))
+        return ok('Repas inchangé.')
+      requireConsumable(meal.date, (await person(db, owner, meal.profileId)).timezone)
+      const settings = await settingsAt(db, owner, meal.profileId, meal.date)
+      const catalog = await catalogFor(db, owner)
+      requireAvailableComposition(command.lines, inactiveCompositionRefs(catalog.foods, catalog.recipes), [
+        ...meal.plan,
+        ...meal.actual,
+      ])
+      portionTotal(command.lines, catalog, settings.restrictions)
       changed = await db.query(
         `UPDATE public.cadence_meals SET version=version+1,status=$4,actual=$5::jsonb
         WHERE owner_id=$1 AND id=$2 AND version=$3 AND NOT deleted`,
@@ -1773,7 +1415,7 @@ async function changeMeal(
 }
 
 async function closeDay(db: PoolClient, owner: string, command: Extract<Command, { type: 'close' }>) {
-  const { profileId, date, closed, skipOpen } = command
+  const { profileId, date, closed } = command
   await person(db, owner, profileId)
   const prior = await dayAt(db, owner, profileId, date)
   if ((prior?.closed ?? false) === closed)
@@ -1781,22 +1423,15 @@ async function closeDay(db: PoolClient, owner: string, command: Extract<Command,
   let summary: Summary | null = null
   if (closed) {
     if (
-      !skipOpen &&
-      (await first(
+      await first(
         db,
         `SELECT 1 FROM public.cadence_meals
       WHERE owner_id=$1 AND profile_id=$2 AND date=$3 AND status='planned' AND NOT deleted LIMIT 1`,
         [owner, profileId, date],
-      ))
-    ) {
-      fail('Saisissez le réel ou confirmez explicitement l’ignorance des repas encore prévus.')
-    }
-    if (skipOpen)
-      await db.query(
-        `UPDATE public.cadence_meals SET version=version+1,status='skipped'
-      WHERE owner_id=$1 AND profile_id=$2 AND date=$3 AND status='planned' AND NOT deleted`,
-        [owner, profileId, date],
       )
+    ) {
+      fail('Enregistrez, déplacez ou supprimez les repas encore prévus avant de clôturer.')
+    }
     const meals = await mealsFor(db, owner, [profileId], date, date)
     const { targets } = await settingsAt(db, owner, profileId, date)
     const water = (await waterFor(db, owner, profileId, date, date))[0]?.water ?? null
@@ -1818,108 +1453,6 @@ async function closeDay(db: PoolClient, owner: string, command: Extract<Command,
   return ok(closed ? 'Journée clôturée.' : 'Journée rouverte.')
 }
 
-async function saveTraining(db: PoolClient, owner: string, command: Extract<Command, { type: 'training' }>) {
-  const { profileId, date, time, note, ...detail } = command.entry
-  const profile = await person(db, owner, profileId)
-  if (profile.withdrawnAt) fail(unavailable)
-  const consent = note === undefined ? undefined : await trainingNoteConsent(db, owner, profile)
-  const prior = command.id
-    ? await requireTraining(db, owner, command.id, command.expectedVersion, profileId)
-    : undefined
-  const id = prior?.id ?? randomUUID()
-  const version = (prior?.version ?? 0) + 1
-  if (prior) {
-    await requireOpen(db, owner, profileId, prior.date)
-    if (date !== prior.date) await requireOpen(db, owner, profileId, date)
-    if (
-      (prior.date !== date || prior.time !== time) &&
-      (prior.detail.status !== 'planned' || detail.status !== 'planned')
-    ) {
-      fail('Déplacez la séance pendant qu’elle est prévue, avant de saisir son résultat ou de l’annuler.')
-    }
-    if (prior.detail.status !== 'planned' && detail.status === 'planned')
-      fail('Une séance passée ne peut pas redevenir prévue.')
-    // Une annulation change seulement l’état ; le prévu d’origine reste visible et
-    // le réalisé précédent, s’il existe, reste dans les révisions (hors retrait d’accord).
-    const snapshot =
-      detail.status === 'cancelled'
-        ? {
-            ...trainingPlan(prior.detail),
-            status: 'cancelled',
-            ...(prior.detail.targetModel && { targetModel: prior.detail.targetModel }),
-          }
-        : detail
-    await db.query(
-      `UPDATE public.cadence_training SET date=$4,time=$5,version=$6,detail=$7::jsonb
-      WHERE owner_id=$1 AND id=$2 AND profile_id=$3`,
-      [owner, id, profileId, date, time, version, json(snapshot)],
-    )
-  } else {
-    const dates = draftDates(command.repeat ? { date, repeat: command.repeat } : { date })
-    // Toutes les dates locales sont validées avant d’insérer la première occurrence.
-    for (const occurrence of dates) await requireOpen(db, owner, profileId, occurrence)
-    await db.query(
-      `INSERT INTO public.cadence_training (owner_id,id,profile_id,date,time,version,detail)
-      SELECT $1,d.id,$2,d.date,$3,1,$4::jsonb FROM jsonb_to_recordset($5::jsonb) d(id uuid,date date)`,
-      [
-        owner,
-        profileId,
-        time,
-        json(detail),
-        json(dates.map((date, index) => ({ id: index === 0 ? id : randomUUID(), date }))),
-      ],
-    )
-    if (dates.length > 1) return { message: `${dates.length} séances prévues enregistrées.`, dates }
-  }
-  if (note !== undefined && consent) {
-    await db.query(
-      `INSERT INTO public.cadence_training_notes (owner_id,profile_id,training_id,version,consent_id,note)
-      VALUES ($1,$2,$3,$4,$5,$6)`,
-      [owner, profileId, id, version, consent.id, note],
-    )
-  }
-  return ok(detail.status === 'cancelled' ? 'Séance annulée.' : 'Séance enregistrée.')
-}
-
-async function changeTrainingTemplate(
-  db: PoolClient,
-  owner: string,
-  cmd: Extract<Command, { type: 'saveTrainingTemplate' | 'deleteTrainingTemplate' }>,
-) {
-  if (cmd.type === 'deleteTrainingTemplate') {
-    if ((await person(db, owner, cmd.profileId)).withdrawnAt) fail(unavailable)
-    const result = await db.query(
-      'DELETE FROM public.cadence_training_templates WHERE owner_id=$1 AND profile_id=$2 AND id=$3',
-      [owner, cmd.profileId, cmd.id],
-    )
-    if (!result.rowCount) fail(unavailable)
-    return ok('Modèle supprimé.')
-  }
-  const source = await requireTraining(db, owner, cmd.id, cmd.version)
-  await db.query(
-    `INSERT INTO public.cadence_training_templates (owner_id,profile_id,id,time,detail)
-    VALUES ($1,$2,$3,$4,$5::jsonb)`,
-    [owner, source.profileId, randomUUID(), source.time, json(trainingPlan(source.detail))],
-  )
-  return ok('Modèle de séance enregistré pour ce profil.')
-}
-
-async function changeTrainingGap(db: PoolClient, owner: string, profileId: string, minutes: number | null) {
-  if ((await person(db, owner, profileId)).withdrawnAt) fail(unavailable)
-  if (minutes === null)
-    await db.query('DELETE FROM public.cadence_training_preferences WHERE owner_id=$1 AND profile_id=$2', [
-      owner,
-      profileId,
-    ])
-  else
-    await db.query(
-      `INSERT INTO public.cadence_training_preferences (owner_id,profile_id,gap_minutes) VALUES ($1,$2,$3)
-    ON CONFLICT (owner_id,profile_id) DO UPDATE SET gap_minutes=excluded.gap_minutes`,
-      [owner, profileId, minutes],
-    )
-  return ok('Réglage des collations enregistré.')
-}
-
 async function activeHealthConsent(db: PoolClient, owner: string, profileId: string) {
   return first<{ id: string; notice_version: string }>(
     db,
@@ -1927,12 +1460,6 @@ async function activeHealthConsent(db: PoolClient, owner: string, profileId: str
     WHERE owner_id=$1 AND profile_id=$2 AND active`,
     [owner, profileId],
   )
-}
-
-async function trainingNoteConsent(db: PoolClient, owner: string, profile: Person) {
-  if (profile.origin !== 'self') fail(healthUnavailable)
-  const consent = await activeHealthConsent(db, owner, profile.id)
-  return consent?.notice_version === healthNoticeVersion ? consent : fail(healthDisabled)
 }
 
 // Les mutations de consentement et d'observations partagent le verrou du foyer.
@@ -1967,11 +1494,7 @@ async function changeHealthConsent(
       'DELETE FROM public.cadence_journal WHERE owner_id=$1 AND profile_id=$2',
       [owner, profileId],
     )
-    const notes = await db.query(
-      'DELETE FROM public.cadence_training_notes WHERE owner_id=$1 AND profile_id=$2',
-      [owner, profileId],
-    )
-    if (observations.rowCount || notes.rowCount) {
+    if (observations.rowCount) {
       // Une sauvegarde de compte peut contenir ces données, contrairement à un rapport par profil.
       await db.query("SELECT pg_advisory_xact_lock(hashtext('cadence_export_request'), hashtext($1))", [
         owner,
@@ -2010,115 +1533,6 @@ async function saveJournal(db: PoolClient, owner: string, entry: JournalEntry) {
   return ok('Observation enregistrée.')
 }
 
-async function activeSiiConsent(db: PoolClient, owner: string, profileId: string) {
-  return first<{ id: string; notice_version: string }>(
-    db,
-    `SELECT id,notice_version FROM public.cadence_sii_consents WHERE owner_id=$1 AND profile_id=$2 AND active`,
-    [owner, profileId],
-  )
-}
-
-async function changeSiiConsent(
-  db: PoolClient,
-  owner: string,
-  command: Extract<Command, { type: 'enableSiiJournal' | 'withdrawSiiJournal' }>,
-) {
-  const { profileId } = command
-  const enable = command.type === 'enableSiiJournal'
-  if ((await person(db, owner, profileId, enable)).origin !== 'self') fail(siiUnavailable)
-  if (enable) {
-    // runCommand détient déjà le verrou du foyer ; une activation retardée ne peut pas annuler un retrait.
-    const state = await first<{ revision: string; id: string | null; notice_version: string | null }>(
-      db,
-      `${siiConsentState} WHERE owner_id=$1 AND profile_id=$2`,
-      [owner, profileId],
-    )
-    if (state?.revision !== command.expectedConsentRevision) return fail(staleSiiConsent)
-    if (state.id && state.notice_version !== command.noticeVersion)
-      return fail('Retirez l’accord SII précédent avant d’accepter la nouvelle notice.')
-    if (!state.id)
-      await db.query(
-        'INSERT INTO public.cadence_sii_consents (owner_id,profile_id,id,notice_version) VALUES ($1,$2,$3,$4)',
-        [owner, profileId, randomUUID(), command.noticeVersion],
-      )
-    return ok('Journal SII activé.')
-  }
-  const consent = await activeSiiConsent(db, owner, profileId)
-  if (consent?.id !== command.consentId) return fail(staleSiiConsent)
-  // Le trigger de la migration 017 supprime les observations et révoque les exports au même COMMIT.
-  await db.query(
-    `UPDATE public.cadence_sii_consents SET revoked_at=greatest(clock_timestamp(),accepted_at)
-    WHERE owner_id=$1 AND profile_id=$2 AND id=$3 AND active`,
-    [owner, profileId, consent.id],
-  )
-  return ok('Journal SII désactivé. Les observations SII ont été supprimées.')
-}
-
-async function saveSiiObservation(
-  db: PoolClient,
-  owner: string,
-  { consentId, entry }: Extract<Command, { type: 'recordSiiObservation' }>,
-) {
-  const { profileId, date, time, pain, bloating, bristol, urgency, incomplete, context, note } = entry
-  const profile = await person(db, owner, profileId)
-  if (profile.origin !== 'self') fail(siiUnavailable)
-  const consent = await activeSiiConsent(db, owner, profileId)
-  if (consent?.id !== consentId) return fail(staleSiiConsent)
-  if (consent.notice_version !== siiNoticeVersion) return fail(siiDisabled)
-  const timezone = await resolveSiiTimezone(db, profile.timezone)
-  if (!timezone) return fail(siiTimezoneUnavailable)
-  // Même tzdata pour résoudre et enregistrer. L’aller-retour détecte un saut vers l’avant.
-  // Lors d’un repli, essayer les décalages de part et d’autre de la transition IANA
-  // (échantillons à ±24 h réelles), sans supposer que le changement dure une heure.
-  const result = await first<{ problem: 'missing' | 'ambiguous' | 'range' | null }>(
-    db,
-    `WITH civil AS (SELECT ($5::date + $6::time) AS local_time),
-    resolved AS (SELECT local_time, local_time AT TIME ZONE $7 AS instant FROM civil),
-    checked AS (
-      SELECT instant, CASE
-        WHEN instant AT TIME ZONE $7 <> local_time THEN 'missing'
-        WHEN EXISTS (
-          SELECT 1 FROM (VALUES (instant - interval '24 hours'), (instant + interval '24 hours')) AS samples(sample)
-          CROSS JOIN LATERAL (
-            SELECT (local_time - ((sample AT TIME ZONE $7) - (sample AT TIME ZONE 'UTC')))
-              AT TIME ZONE 'UTC' AS alternative
-          ) candidate
-          WHERE alternative <> instant AND alternative AT TIME ZONE $7 = local_time
-        ) THEN 'ambiguous'
-        WHEN instant < TIMESTAMPTZ '0001-01-01 00:00:00Z' OR instant >= TIMESTAMPTZ '10000-01-01 00:00:00Z' THEN 'range'
-      END AS problem FROM resolved
-    ), saved AS (
-      INSERT INTO public.cadence_sii_observations
-        (owner_id,profile_id,id,consent_id,date,observed_at,timezone,pain,bloating,bristol,urgency,incomplete,context,note)
-      SELECT $1,$2,$3,$4,$5,instant,$7,$8,$9,$10,$11,$12,$13,$14 FROM checked WHERE problem IS NULL
-    ) SELECT problem FROM checked`,
-    [
-      owner,
-      profileId,
-      randomUUID(),
-      consentId,
-      date,
-      time,
-      timezone,
-      pain,
-      bloating,
-      bristol,
-      urgency,
-      incomplete,
-      context,
-      note,
-    ],
-  )
-  if (result?.problem === 'missing')
-    return fail('Cette heure n’existe pas ce jour-là dans le fuseau du profil. Choisissez une autre heure.')
-  if (result?.problem === 'ambiguous')
-    return fail(
-      'Cette heure existe deux fois ce jour-là dans le fuseau du profil. Choisissez une autre heure.',
-    )
-  if (!result || result.problem === 'range') return fail('Cette heure est hors période prise en charge.')
-  return ok('Observation SII enregistrée.')
-}
-
 async function versionTargets(
   db: PoolClient,
   owner: string,
@@ -2143,7 +1557,7 @@ async function assist(db: PoolClient, owner: string, command: AssistedCommand): 
   if (profile.origin !== 'self') return fail('Les objectifs assistés sont réservés à votre propre profil.')
   const day = await dayAt(db, owner, profileId, date)
   if (day?.closed) return fail(dayClosed)
-  const today = new Intl.DateTimeFormat('sv-SE', { timeZone: profile.timezone }).format(new Date())
+  const today = profileToday(profile.timezone)
   const cutoff = date < today ? date : today
   let weight: { kg: string; date: string }
   let observation: string | null = null
@@ -2173,22 +1587,8 @@ async function assist(db: PoolClient, owner: string, command: AssistedCommand): 
       return fail('La mesure doit être datée au plus tard au jour choisi, sans date future.')
     weight = { kg: input.weight.kg, date: input.weight.date }
   }
-  const session =
-    input.sessionId &&
-    (await first<TrainingRow>(
-      db,
-      `SELECT ${trainingColumns} FROM public.cadence_training t
-    WHERE owner_id=$1 AND profile_id=$2 AND id=$3 AND date=$4 AND ${visibleTraining}`,
-      [owner, profileId, input.sessionId, date],
-    ))
-  if (input.sessionId && (!session || session.detail.status === 'cancelled' || !session.detail.targetModel)) {
-    return fail(
-      'Ce modèle de séance n’est plus disponible. Choisissez un autre modèle ou saisissez vos cibles.',
-    )
-  }
-  const model = session ? session.detail.targetModel : input.model
   const settings = await settingsAt(db, owner, profileId, date)
-  const proposal = proposeTargets(input, weight, model, settings.targets)
+  const proposal = proposeTargets(input, weight, input.model, settings.targets)
   // Empreinte de concurrence, pas une autorisation. Ni empreinte ni données sources en base.
   const revision = digest(
     json([
@@ -2198,7 +1598,6 @@ async function assist(db: PoolClient, owner: string, command: AssistedCommand): 
       day?.version,
       input,
       observation,
-      session ? session.version : null,
       'version' in settings ? [settings.date, settings.version] : null,
       proposal,
     ]),
@@ -2213,7 +1612,7 @@ async function assist(db: PoolClient, owner: string, command: AssistedCommand): 
     method: 'mifflin-st-jeor-v1',
     weightSource: input.weight.source,
     energySource: proposal.energySource,
-    modelSource: session ? 'session' : model ? 'input' : 'none',
+    modelSource: input.model ? 'input' : 'none',
     proposed: proposal.proposed,
   })
   return ok('Objectifs assistés enregistrés. Les bilans clôturés n’ont pas été modifiés.')
@@ -2340,25 +1739,11 @@ export async function runCommand(userId: string, command: Command): Promise<Feed
       }
       case 'close':
         return closeDay(db, userId, cmd)
-      case 'training':
-        return saveTraining(db, userId, cmd)
-      case 'saveTrainingTemplate':
-      case 'deleteTrainingTemplate':
-        return changeTrainingTemplate(db, userId, cmd)
-      case 'trainingGap':
-        return changeTrainingGap(db, userId, cmd.profileId, cmd.minutes)
-      case 'confirmTrainingSnack':
-        return confirmTrainingSnack(db, userId, cmd)
       case 'enableHealthJournal':
       case 'withdrawHealthJournal':
         return changeHealthConsent(db, userId, cmd)
       case 'journal':
         return saveJournal(db, userId, cmd.entry)
-      case 'enableSiiJournal':
-      case 'withdrawSiiJournal':
-        return changeSiiConsent(db, userId, cmd)
-      case 'recordSiiObservation':
-        return saveSiiObservation(db, userId, cmd)
       case 'shopping':
         if (
           !(await first(db, 'SELECT 1 FROM public.cadence_foods WHERE owner_id=$1 AND id=$2', [
@@ -2419,8 +1804,6 @@ const exportTables = {
   profiles: ['profiles', 'r.id'],
   healthConsents: ['health_consents', 'r.profile_id,r.accepted_at,r.id'],
   journal: ['journal', 'r.profile_id,r.date,r.created_at,r.id'],
-  siiConsents: ['sii_consents', 'r.profile_id,r.accepted_at,r.id'],
-  siiObservations: ['sii_observations', 'r.profile_id,r.date,r.observed_at,r.created_at,r.id'],
   profileSettings: ['profile_settings', 'r.profile_id,r.date,r.version'],
   foods: ['foods', 'r.id'],
   recipes: ['recipes', 'r.id'],
@@ -2429,10 +1812,6 @@ const exportTables = {
   mealGroups: ['meal_groups', 'r.id'],
   meals: ['meals', 'r.profile_id,r.date,r.time,r.id'],
   mealHistory: ['meal_history', 'r.meal_id,r.version'],
-  training: ['training', 'r.profile_id,r.date,r.time,r.id'],
-  trainingHistory: ['training_history', 'r.training_id,r.version'],
-  trainingTemplates: ['training_templates', 'r.profile_id,r.created_at,r.id'],
-  trainingPreferences: ['training_preferences', 'r.profile_id'],
   water: ['water', 'r.profile_id,r.date,r.created_at,r.id'],
   dayHistory: ['day_revisions', 'r.profile_id,r.date,r.version'],
   shopping: ['shopping', 'r.food_id'],
@@ -2442,24 +1821,17 @@ const exportTables = {
 // Une sauvegarde de compte n'est plus autorisée à inclure les données d'un profil retiré.
 const activeExportProfiles = `SELECT id FROM public.cadence_profiles WHERE owner_id=$1 AND withdrawn_at IS NULL`
 const hasExportProfile = `r.profile_id IN (${activeExportProfiles})`
-const groupProfiles = `SELECT m.profile_id FROM public.cadence_meals m WHERE m.owner_id=$1 AND m.group_id=r.id
-  UNION ALL SELECT t.profile_id FROM public.cadence_training t WHERE t.owner_id=$1 AND t.copy_group_id=r.id`
+const groupProfiles = `SELECT m.profile_id FROM public.cadence_meals m WHERE m.owner_id=$1 AND m.group_id=r.id`
 const exportFilters: Partial<Record<keyof typeof exportTables, string>> = {
   profiles: 'r.withdrawn_at IS NULL',
   healthConsents: hasExportProfile,
   journal: hasExportProfile,
-  siiConsents: hasExportProfile,
-  siiObservations: hasExportProfile,
   profileSettings: hasExportProfile,
   favoritePresets: hasExportProfile,
   meals: hasExportProfile,
-  training: hasExportProfile,
-  trainingTemplates: hasExportProfile,
-  trainingPreferences: hasExportProfile,
   water: hasExportProfile,
   dayHistory: hasExportProfile,
   mealHistory: `r.meal_id IN (SELECT id FROM public.cadence_meals r WHERE r.owner_id=$1 AND ${hasExportProfile})`,
-  trainingHistory: `r.training_id IN (SELECT id FROM public.cadence_training r WHERE r.owner_id=$1 AND ${hasExportProfile})`,
   mealGroups: `((NOT r.calendar_copy AND NOT EXISTS (${groupProfiles})) OR EXISTS
     (SELECT 1 FROM (${groupProfiles}) members WHERE members.profile_id IN (${activeExportProfiles})))`,
 }
@@ -2485,41 +1857,27 @@ export async function exportAccountData(userId: string) {
     const entities = {} as Record<keyof typeof exportTables, Record<string, unknown>[]>
     for (const key of Object.keys(exportTables) as (keyof typeof exportTables)[]) {
       const [table, order] = exportTables[key]
-      const note =
-        key === 'training' || key === 'trainingHistory'
-          ? `coalesce((SELECT jsonb_build_object('note',n.note)
-        FROM public.cadence_training_notes n JOIN public.cadence_health_consents c
-          ON c.owner_id=n.owner_id AND c.profile_id=n.profile_id AND c.id=n.consent_id AND c.active
-        WHERE c.notice_version='${healthNoticeVersion}' AND n.owner_id=r.owner_id AND n.version=r.version
-          AND n.training_id=r.${key === 'training' ? 'id' : 'training_id'}),'{}'::jsonb)`
-          : "'{}'::jsonb"
       const fields =
         key === 'profiles'
           ? " - 'withdrawn_at'"
-          : key === 'mealGroups'
-            ? ` || CASE WHEN r.calendar_copy OR EXISTS (SELECT 1 FROM (${groupProfiles}) members
+          : key === 'profileSettings'
+            ? ` || jsonb_build_object('provenance',${visibleProvenance})`
+            : key === 'mealGroups'
+              ? ` || CASE WHEN r.calendar_copy OR EXISTS (SELECT 1 FROM (${groupProfiles}) members
           WHERE members.profile_id NOT IN (${activeExportProfiles})) THEN jsonb_build_object('occurrence_count',
           (SELECT count(*) FROM (${groupProfiles}) members WHERE members.profile_id IN (${activeExportProfiles}))) ELSE '{}'::jsonb END`
-            : key === 'training'
-              ? ` || jsonb_build_object('detail',r.detail || ${note} || CASE WHEN r.copy_group_id IS NULL THEN '{}'::jsonb
-          ELSE jsonb_build_object('calendarCopy', jsonb_build_object('groupId', r.copy_group_id, 'undone', EXISTS (
-            SELECT 1 FROM public.cadence_meal_groups g WHERE g.owner_id=$1 AND g.id=r.copy_group_id AND g.undone_at IS NOT NULL))) END)`
-              : key === 'trainingHistory'
-                ? ` || jsonb_build_object('detail',r.detail || ${note})`
-                : key === 'shopping'
-                  ? " || jsonb_build_object('stock',r.stock::text)"
-                  : key === 'leftoverBatches'
-                    ? ` || jsonb_build_object('total_parts',trim_scale(r.total_parts)::text,
+              : key === 'shopping'
+                ? " || jsonb_build_object('stock',r.stock::text)"
+                : key === 'leftoverBatches'
+                  ? ` || jsonb_build_object('total_parts',trim_scale(r.total_parts)::text,
           'available_parts',trim_scale(r.available_parts)::text,'source_meal_id',${batchSource})`
-                    : key === 'meals'
-                      ? " || jsonb_build_object('leftover_parts',trim_scale(r.leftover_parts)::text,'leftover_consumed_parts',trim_scale(r.leftover_consumed_parts)::text)"
-                      : key === 'journal'
-                        ? " - 'consent_active' || jsonb_build_object('weight',trim_scale(r.weight)::text)"
-                        : key === 'healthConsents' || key === 'siiConsents'
-                          ? " - 'active'"
-                          : key === 'siiObservations'
-                            ? " - 'consent_active'"
-                            : ''
+                  : key === 'meals'
+                    ? " || jsonb_build_object('leftover_parts',trim_scale(r.leftover_parts)::text,'leftover_consumed_parts',trim_scale(r.leftover_consumed_parts)::text)"
+                    : key === 'journal'
+                      ? " - 'consent_active' || jsonb_build_object('weight',trim_scale(r.weight)::text)"
+                      : key === 'healthConsents'
+                        ? " - 'active'"
+                        : ''
       // Les seuls identifiants SQL interpolés proviennent de la liste constante ci-dessus.
       entities[key] = (
         await rows<{ record: Record<string, unknown> }>(
@@ -2561,7 +1919,6 @@ async function profileReport(
 ) {
   const catalog = await catalogFor(db, owner)
   const meals = await mealsFor(db, owner, [profile.id], from, to)
-  const training = await trainingFor(db, owner, [profile.id], from, to)
   const summaries = await summariesFor(db, owner, profile.id, from, to, meals, catalog)
   // Pas de nom libre, d'identifiant partagé de groupe ou de lien vers la bibliothèque du foyer.
   const report = {
@@ -2579,18 +1936,9 @@ async function profileReport(
       plan: calculate(m.plan, catalog.foods, catalog.recipes),
       actual: calculate(m.actual, catalog.foods, catalog.recipes),
     })),
-    training: training.map((t, index) => ({
-      id: `T${index + 1}`,
-      profileId: 'P1',
-      date: t.date,
-      time: t.time,
-      status: t.status,
-      minutes: t.minutes,
-      ...(t.actualMinutes !== undefined && { actualMinutes: t.actualMinutes }),
-    })),
     summaries: summaries.map((summary) => ({ profileId: 'P1', ...summary })),
   }
-  return { report, meals, training }
+  return { report, meals }
 }
 
 export async function exportProfileData(userId: string, profileId: string, from: string, to: string) {
@@ -2630,10 +1978,11 @@ export async function exerciseSubjectRights(token: string, input: RightsAction) 
       timezone: string
       accepted: Date
       withdrawn: Date | null
+      purpose: string
       noticeVersion: string
     }>(
       db,
-      `SELECT p.timezone,c.accepted_at AS accepted,p.withdrawn_at AS withdrawn,c.notice_version AS "noticeVersion"
+      `SELECT p.timezone,c.purpose,c.accepted_at AS accepted,p.withdrawn_at AS withdrawn,c.notice_version AS "noticeVersion"
       FROM public.cadence_subject_rights r JOIN public.cadence_profiles p ON p.owner_id=r.owner_id AND p.id=r.profile_id
       JOIN public.cadence_profile_consents c ON c.owner_id=r.owner_id AND c.profile_id=r.profile_id
       WHERE r.owner_id=$1 AND r.profile_id=$2`,
@@ -2663,7 +2012,7 @@ export async function exerciseSubjectRights(token: string, input: RightsAction) 
         await deletePerson(db, owner, id)
         return { kind: 'purged' as const }
       case 'export': {
-        const { report, meals, training } = await profileReport(
+        const { report, meals } = await profileReport(
           db,
           owner,
           { id, timezone: consent.timezone },
@@ -2688,7 +2037,7 @@ export async function exerciseSubjectRights(token: string, input: RightsAction) 
           dataset: {
             ...report,
             consent: {
-              purpose: consentPurpose,
+              purpose: consent.purpose,
               noticeVersion: consent.noticeVersion,
               acceptedAt: consent.accepted.toISOString(),
               withdrawnAt,
@@ -2698,33 +2047,6 @@ export async function exerciseSubjectRights(token: string, input: RightsAction) 
               plannedPortion: portions(meals[i]!.plan),
               actualPortion: portions(meals[i]!.actual),
             })),
-            training: report.training.map((entry, i) => {
-              const {
-                effort,
-                distanceKm,
-                elevationM,
-                intensity,
-                sets,
-                reps,
-                recoverySeconds,
-                actualDistanceKm,
-                actualElevationM,
-                chronoSeconds,
-              } = training[i]!
-              return {
-                ...entry,
-                effort: effort ?? null,
-                ...(distanceKm !== undefined && { distanceKm }),
-                ...(elevationM !== undefined && { elevationM }),
-                ...(intensity !== undefined && { intensity }),
-                ...(sets !== undefined && { sets }),
-                ...(reps !== undefined && { reps }),
-                ...(recoverySeconds !== undefined && { recoverySeconds }),
-                ...(actualDistanceKm !== undefined && { actualDistanceKm }),
-                ...(actualElevationM !== undefined && { actualElevationM }),
-                ...(chronoSeconds !== undefined && { chronoSeconds }),
-              }
-            }),
             targets,
           },
         }

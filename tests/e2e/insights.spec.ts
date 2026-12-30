@@ -32,7 +32,7 @@ test('Bilan : revue accessible et confirmation de la portion pour le seul profil
   await go(page, 'Ajouter')
   await chooseOption(page, combobox(page, 'Repas favori'), 'Dîner riz')
   await page.getByRole('checkbox', { name: 'Camille', exact: true }).check()
-  await page.getByRole('button', { name: 'Prévisualiser', exact: true }).click()
+  await page.getByRole('button', { name: 'Planifier le repas', exact: true }).click()
   await page.getByRole('button', { name: 'Confirmer la planification' }).click()
   await expect(page.getByRole('heading', { name: 'Repas de Alex' })).toBeVisible()
   await go(page, 'Bilan')

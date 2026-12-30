@@ -26,7 +26,7 @@ test('T16 : dossier individuel, téléchargement autorisé puis révocation', as
   await go(page, 'Ajouter')
   await chooseOption(page, combobox(page, 'Repas favori'), 'Dîner riz')
   await page.getByRole('checkbox', { name: 'Camille', exact: true }).check()
-  await page.getByRole('button', { name: 'Prévisualiser' }).click()
+  await page.getByRole('button', { name: 'Planifier le repas' }).click()
   await page.getByRole('button', { name: 'Confirmer la planification' }).click()
   await expect(page.getByRole('heading', { name: 'Repas de Alex' })).toBeVisible()
   await selectProfile(page, 'Camille')

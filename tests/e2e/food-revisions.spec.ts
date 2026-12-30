@@ -18,7 +18,7 @@ test('T07 aliment – réviser puis archiver sans réécrire un dîner clôturé
   await go(page, 'Ajouter')
   const favorite = combobox(page, 'Repas favori')
   await chooseOption(page, favorite, 'Dîner riz')
-  await page.getByRole('button', { name: 'Prévisualiser', exact: true }).click()
+  await page.getByRole('button', { name: 'Planifier le repas', exact: true }).click()
   await page.getByRole('button', { name: 'Confirmer la planification' }).click()
   await page.getByRole('button', { name: 'Marquer comme consommé' }).click()
   await page.getByRole('button', { name: 'Clôturer la journée' }).click()
@@ -76,7 +76,7 @@ test('T07 aliment – réviser puis archiver sans réécrire un dîner clôturé
   await chooseOption(page, favorite, 'Dîner riz')
   await expect(combobox(page, 'Ingrédient 1')).toHaveText('Riz · fiche conservée')
   await page.getByLabel('Date du repas').fill('29/03/2026')
-  await page.getByRole('button', { name: 'Prévisualiser', exact: true }).click()
+  await page.getByRole('button', { name: 'Planifier le repas', exact: true }).click()
   await expect(page.getByText('Aperçu prêt à confirmer.', { exact: true })).toBeVisible()
 
   await page.goto(closedDay)

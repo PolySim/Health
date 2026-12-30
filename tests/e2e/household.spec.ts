@@ -15,7 +15,8 @@ import {
   test,
 } from './fixtures'
 
-const date = '15/06/2030'
+const isoDate = '2024-06-15'
+const date = '15/06/2024'
 const favorite = 'Dîner riz' // seedDemo in src/server/workspace.server.ts
 const dinner = (page: Page) =>
   page.getByRole('article').filter({ has: page.getByRole('heading', { name: favorite, exact: true }) })
@@ -48,7 +49,7 @@ async function adjustRice(page: Page, before: string, after: string) {
   await expect(rice).toHaveValue(before)
   await rice.fill(after)
   await expect(row.getByRole('button', { name: 'Marquer comme consommé' })).toHaveCount(0)
-  await row.getByRole('button', { name: /^Enregistrer( comme consommé)?$/ }).click()
+  await row.getByRole('button', { name: 'Enregistrer', exact: true }).click()
   await expect(page.getByRole('status')).toContainText('Repas mis à jour.')
 }
 
@@ -69,7 +70,7 @@ async function shopping(page: Page, amounts: Record<string, string>, original = 
   const { user } = (await response.json()) as { user: { id: string; email: string } }
   expect(user.email).toMatch(/^cadence-e2e-[\da-f-]+@example\.test$/)
   const { getWorkspace } = await import('../../src/server/workspace.server')
-  const result = await getWorkspace(user.id, { date: '2030-06-15', original })
+  const result = await getWorkspace(user.id, { date: isoDate, original })
   expect(result.shopping).toHaveLength(Object.keys(amounts).length)
   expect(
     Object.fromEntries(
@@ -96,7 +97,7 @@ test('T03 – dîner favori partagé, réalisés et courses indépendants', asyn
     await expect(page.getByLabel('Date du repas')).toHaveValue(date)
     await chooseOption(page, combobox(page, 'Repas favori'), favorite)
     await page.getByRole('checkbox', { name: 'Camille', exact: true }).check()
-    await page.getByRole('button', { name: 'Prévisualiser', exact: true }).click()
+    await page.getByRole('button', { name: 'Planifier le repas', exact: true }).click()
     if (process.env.CADENCE_VISUAL_EVIDENCE === 'true') {
       await expect(page.getByRole('button', { name: 'Confirmer la planification' })).toBeVisible()
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
@@ -128,9 +129,9 @@ test('T03 – dîner favori partagé, réalisés et courses indépendants', asyn
   }
   await expect(page.getByRole('navigation').getByRole('button', { name: 'Courses' })).toHaveCount(0)
   for (const legacy of ['/shopping', '/courses', new URL(alexUrl).pathname.replace('/today', '/shopping')]) {
-    await page.goto(`${legacy}?date=2030-06-15&original=oui`)
+    await page.goto(`${legacy}?date=${isoDate}&original=oui`)
     await expect(page.getByTestId('daily-summary')).toBeVisible()
-    await expect(page).toHaveURL(/\/today\?date=2030-06-15$/)
+    await expect(page).toHaveURL(/\/today\?date=2024-06-15$/)
     await expect(page.getByRole('heading', { name: 'Courses', exact: true })).toHaveCount(0)
   }
   await shopping(page, all)
@@ -170,7 +171,7 @@ test('T03 – dîner favori partagé, réalisés et courses indépendants', asyn
   await expect(dinner(page).getByRole('button', { name: 'Copier le repas' })).toBeHidden()
   await actions.click()
   page.once('dialog', (dialog) => dialog.accept())
-  await dinner(page).getByRole('button', { name: 'Supprimer cette portion' }).click()
+  await dinner(page).getByRole('button', { name: 'Supprimer le repas', exact: true }).click()
   await expect(page.getByRole('status')).toContainText('Portion supprimée.')
   await page.reload()
   await expect(profileHeading(page, 'Camille')).toBeVisible()
@@ -185,6 +186,68 @@ test('T03 – dîner favori partagé, réalisés et courses indépendants', asyn
     { 'Riz · cru': '120 g', 'Poulet · cru': '150 g', 'Huile · tel que vendu': '10 g' },
     true,
   )
+})
+
+test('Un repas ajouté est consommé ; Enregistrer retire un ingrédient, Annuler ne change rien', async ({
+  page,
+  request,
+}) => {
+  await signIn(page, await register(page, request, 'Repas modifiable fictif'))
+  await setupDemo(page)
+  await go(page, 'Ajouter')
+  await chooseOption(page, combobox(page, 'Repas favori'), favorite)
+  await page.getByRole('checkbox', { name: 'Camille', exact: true }).check()
+  await page.getByRole('checkbox', { name: 'Alex', exact: true }).uncheck()
+  await page.getByRole('button', { name: 'Planifier le repas', exact: true }).click()
+  await page.getByRole('button', { name: 'Confirmer la planification' }).click()
+  await selectProfile(page, 'Camille')
+  await checkDinner(page, camillePlan)
+  await selectProfile(page, 'Alex')
+  await expect(dinner(page)).toHaveCount(0)
+
+  await go(page, 'Ajouter')
+  await chooseOption(page, combobox(page, 'Repas favori'), favorite)
+  await page.getByRole('button', { name: 'Ajouter le repas', exact: true }).click()
+  const row = dinner(page)
+  await checkDinner(page, alexPlan, alexPlan)
+  await energy(page, '690')
+  const edit = row.getByRole('button', { name: 'Modifier les quantités', exact: true })
+  const save = row.getByRole('button', { name: 'Enregistrer', exact: true })
+  const remove = (name: string) => row.getByRole('button', { name: `Retirer ${name}`, exact: true })
+  await edit.click()
+  await expect(row.getByRole('button', { name: /Ignorer|Partiellement/ })).toHaveCount(0)
+  await remove('Huile').click()
+  await save.click()
+  const trimmed = 'Riz 120 g · Poulet 150 g'
+  await checkDinner(page, alexPlan, trimmed)
+  await energy(page, '600')
+  await page.reload()
+  await checkDinner(page, alexPlan, trimmed)
+  await energy(page, '600')
+
+  await edit.click()
+  await remove('Poulet').click()
+  await remove('Riz').click()
+  await expect(save).toHaveCount(0)
+  const deleteMeal = row.getByRole('button', { name: 'Supprimer le repas', exact: true })
+  page.once('dialog', (dialog) => dialog.dismiss())
+  await deleteMeal.click()
+  await row.getByRole('button', { name: 'Annuler', exact: true }).click()
+  await checkDinner(page, alexPlan, trimmed)
+  await energy(page, '600')
+
+  await edit.click()
+  await remove('Poulet').click()
+  await remove('Riz').click()
+  page.once('dialog', (dialog) => dialog.accept())
+  await deleteMeal.click()
+  await expect(row).toHaveCount(0)
+  await page.reload()
+  await expect(row).toHaveCount(0)
+  await energy(page, '—')
+  await selectProfile(page, 'Camille')
+  await checkDinner(page, camillePlan)
+  await energy(page, '—')
 })
 
 const water = (page: Page) =>

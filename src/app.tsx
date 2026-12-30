@@ -1,24 +1,14 @@
 import { useLocation, useRouter } from '@tanstack/react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { calendarKinds, calendarModes, type Command, type View } from './contracts'
+import { calendarModes, type Command, type View } from './contracts'
 import { authClient } from './auth-client'
 import { AuthPanel } from './auth-panel'
 import { readWorkspace, writeWorkspace } from './functions'
 import { SettingsExtra } from './settings-extra'
 import { WorkspaceApp } from './workspace'
 
-const pages = [
-  'today',
-  'add',
-  'calendar',
-  'library',
-  'insights',
-  'settings',
-  'training',
-  'journal',
-  'onboarding',
-]
+const pages = ['today', 'add', 'calendar', 'library', 'insights', 'settings', 'onboarding']
 const uuid = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i
 const datePattern = /^\d{4}-\d{2}-\d{2}$/
 function civilDate(value: string) {
@@ -29,7 +19,7 @@ function civilDate(value: string) {
 function parse(path: string, search: string): { page: string; view: View; retired: boolean } {
   const [, part = '', person = '', section = ''] = path.split('/')
   const requested = part === 'p' ? section : part
-  const retired = requested === 'shopping' || requested === 'courses'
+  const retired = !!requested && !pages.includes(requested)
   const page = pages.includes(requested) ? requested : 'today'
   const params = new URLSearchParams(search)
   const local = new Intl.DateTimeFormat('sv-SE').format(new Date())
@@ -48,11 +38,8 @@ function parse(path: string, search: string): { page: string; view: View; retire
   const view: View = { date: civilDate(date) ? date : local }
   if (uuid.test(id)) view.profileId = id.toLowerCase()
   if (retired) return { page, view, retired }
-  if (page === 'journal') view.siiJournal = true
   if (page === 'calendar') {
     view.calendarMode = calendarModes.find((mode) => mode === params.get('vue')) ?? 'week'
-    const kind = calendarKinds.find((kind) => kind === params.get('type'))
-    if (kind) view.calendarKind = kind
     if (profiles.length || params.get('profils') === 'aucun') view.profileIds = profiles
   } else {
     if (
@@ -68,18 +55,21 @@ function parse(path: string, search: string): { page: string; view: View; retire
     if (params.get('original') === 'oui') view.original = true
     if (profiles.length) view.profileIds = profiles
   }
-  return { page: page === 'onboarding' ? 'settings' : page, view, retired }
+  return {
+    page: page === 'onboarding' ? 'settings' : page,
+    view,
+    retired: page === 'calendar' && params.has('type'),
+  }
 }
 function address(page: string, view: View) {
   const p = new URLSearchParams({ date: view.date })
-  const scoped = view.profileId && ['today', 'insights', 'journal'].includes(page)
+  const scoped = view.profileId && ['today', 'insights'].includes(page)
   if (view.profileId && !scoped) p.set('profile', view.profileId)
   if (view.from) p.set('from', view.from)
   if (view.to) p.set('to', view.to)
   if (view.original) p.set('original', 'oui')
   if (page === 'calendar') {
     if (view.calendarMode) p.set('vue', view.calendarMode)
-    if (view.calendarKind && view.calendarKind !== 'all') p.set('type', view.calendarKind)
     if (view.profileIds?.length === 0) p.set('profils', 'aucun')
   }
   view.profileIds?.forEach((profile) => p.append('profiles', profile))
@@ -116,9 +106,7 @@ export function App() {
       return {
         ...placeholder,
         meals: [],
-        training: [],
         journal: [],
-        siiObservations: [],
         shopping: [],
         insights: [],
         summary: null,
@@ -198,10 +186,7 @@ export function App() {
     window.location.replace(address('settings', { date: view.date }))
   }
   async function send(command: Command) {
-    const erasure =
-      command.type === 'deleteProfile' ||
-      command.type === 'withdrawHealthJournal' ||
-      command.type === 'withdrawSiiJournal'
+    const erasure = command.type === 'deleteProfile' || command.type === 'withdrawHealthJournal'
     const result = await writeWorkspace({ data: command }).catch((error: unknown) => {
       // Le COMMIT peut avoir réussi sans que la réponse soit arrivée.
       if (erasure) refreshAfterErasure(true)

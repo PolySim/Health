@@ -12,7 +12,7 @@ React, TanStack Start, TypeScript, Tailwind et CSS.
 
 ## Users
 
-Adultes francophones organisant les repas et les séances de leur foyer, seuls ou à plusieurs.
+Adultes francophones organisant les repas de leur foyer, seuls ou à plusieurs.
 
 ## Product Purpose
 

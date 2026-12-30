@@ -8,7 +8,6 @@ import { eraseAccount, fetchExports, makeExport, revokeExport } from './function
 
 const scopes = [
   ['meals', 'Repas'],
-  ['training', 'Séances'],
   ['summaries', 'Bilans et synthèse PDF'],
 ] as const
 

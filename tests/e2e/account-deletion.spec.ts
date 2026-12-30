@@ -12,7 +12,7 @@ import {
 } from './fixtures'
 import { appOrigin } from './loopback'
 
-test('la suppression exige le mot de passe et SUPPRIMER, puis ferme les deux sessions avec SII actif', async ({
+test('la suppression exige le mot de passe et SUPPRIMER, puis ferme les deux sessions avec le suivi de santé autorisé', async ({
   browser,
   page,
   request,
@@ -37,20 +37,13 @@ test('la suppression exige le mot de passe et SUPPRIMER, puis ferme les deux ses
       user: { name: account.name },
     })
 
-    await page.getByLabel('Mon prénom ou pseudonyme').fill('Profil SII à effacer')
+    await page.getByLabel('Mon prénom ou pseudonyme').fill('Profil à effacer')
     await page.getByRole('button', { name: 'Créer mon profil', exact: true }).click()
-    await expect(profileHeading(page, 'Profil SII à effacer')).toBeVisible()
+    await expect(profileHeading(page, 'Profil à effacer')).toBeVisible()
     await go(page, 'Réglages')
-    await page.getByRole('checkbox', { name: /J’accepte d’activer le journal SII/ }).check()
-    await page.getByRole('button', { name: 'Activer mon journal SII' }).click()
-    await expect(page.getByRole('status')).toContainText('Journal SII activé.')
-    await go(page, 'Journal SII')
-    await page.getByLabel('Date active').fill('28/03/2026')
-    await page.getByLabel(/Heure de l’observation/).fill('08:00')
-    await page.getByLabel('Douleur abdominale (0–10)').fill('0')
-    await page.getByRole('button', { name: 'Enregistrer l’observation SII' }).click()
-    await expect(page.getByRole('region', { name: 'Observations du jour' })).toContainText('0 / 10')
-    await go(page, 'Réglages')
+    await page.getByRole('checkbox', { name: 'J’accepte le suivi de santé pour mon propre profil.' }).check()
+    await page.getByRole('button', { name: 'Autoriser le suivi de santé' }).click()
+    await expect(page.getByRole('status')).toContainText('Journal de santé activé.')
 
     let oldZip: string | null = null
     if (process.env.CADENCE_EXPORT_E2E === 'true') {
@@ -67,8 +60,8 @@ test('la suppression exige le mot de passe et SUPPRIMER, puis ferme les deux ses
       const response = await other.request.get(oldZip!)
       expect(response.status()).toBe(200)
       const files = unzipSync(await response.body())
-      expect(JSON.parse(strFromU8(files['data.json']!)).siiObservations).toEqual([
-        expect.objectContaining({ pain: 0 }),
+      expect(JSON.parse(strFromU8(files['data.json']!)).healthConsents).toEqual([
+        expect.objectContaining({ purpose: 'personal_health_journal', revoked_at: null }),
       ])
     }
 

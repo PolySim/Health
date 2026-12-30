@@ -1,13 +1,13 @@
 import { randomBytes } from 'node:crypto'
 import { zip } from 'fflate'
 import { z } from 'zod'
-import { nutrients, type Summary, type Total } from '../contracts'
+import { nutrients, profileExportSections, type Summary, type Total } from '../contracts'
 import { makeProfilePdf } from './export-pdf'
 import { rangeValid, workspaceDateSchema, workspaceIdSchema } from './workspace-schema'
 import type { exportAccountData, exportProfileData } from './workspace.server'
 
 const delimiter = z.enum([',', ';']).default(',')
-const sections = z.enum(['meals', 'training', 'summaries'])
+const sections = z.enum(profileExportSections)
 export const exportInputSchema = z.union([
   z
     .strictObject({
@@ -18,7 +18,7 @@ export const exportInputSchema = z.union([
       sections: z
         .array(sections)
         .min(1)
-        .max(3)
+        .max(profileExportSections.length)
         .refine((value) => new Set(value).size === value.length),
       separator: delimiter,
     })
@@ -101,11 +101,6 @@ const accountTables = {
   profiles: ['profiles', 'id,origin,name,color,timezone,archived,created_at'],
   healthConsents: ['health_consents', 'id,profile_id,purpose,notice_version,accepted_at,revoked_at'],
   journal: ['journal', 'id,profile_id,consent_id,date,weight,sleep,fatigue,stress,note,created_at'],
-  siiConsents: ['sii_consents', 'id,profile_id,purpose,notice_version,accepted_at,revoked_at'],
-  siiObservations: [
-    'sii_observations',
-    'id,profile_id,consent_id,date,observed_at,timezone,pain,bloating,bristol,urgency,incomplete,context,note,created_at',
-  ],
   profileSettings: ['profile_settings', 'profile_id,date,version,targets,restrictions,created_at,provenance'],
   foods: ['foods', 'id,family_id,version,status,detail,created_at'],
   recipes: ['recipes', 'id,version,detail,created_at'],
@@ -117,10 +112,6 @@ const accountTables = {
     'id,profile_id,group_id,occurrence_date,occurrence_slot,series_exception,date,time,name,version,status,deleted,plan,actual,leftover_batch_id,leftover_parts,leftover_consumed_parts',
   ],
   mealHistory: ['meal_history', 'meal_id,version,date,time,status,actual,deleted,recorded_at'],
-  training: ['training', 'id,profile_id,date,time,version,detail'],
-  trainingHistory: ['training_history', 'training_id,version,date,time,detail,recorded_at'],
-  trainingTemplates: ['training_templates', 'id,profile_id,time,detail,created_at'],
-  trainingPreferences: ['training_preferences', 'profile_id,gap_minutes'],
   water: ['water', 'id,profile_id,date,ml,created_at'],
   dayHistory: ['day_history', 'profile_id,date,version,closed,summary,score_version,created_at'],
   shopping: ['shopping', 'food_id,checked,stock'],
@@ -226,17 +217,6 @@ async function profileFiles(
         actual: projectTotal(actual),
       }))
     : undefined
-  const training = allowed.has('training')
-    ? source.training.map(({ date, time, status, minutes, actualMinutes }, i) => ({
-        id: `${profile.id}-T${i + 1}`,
-        profileId: profile.id,
-        date,
-        time,
-        status,
-        minutes,
-        actualMinutes,
-      }))
-    : undefined
   const summaries = allowed.has('summaries')
     ? source.summaries.map((row) => ({ profileId: profile.id, ...projectSummary(row) }))
     : undefined
@@ -256,21 +236,6 @@ async function profileFiles(
         actual,
       })),
     )
-  if (training)
-    archive.csv(
-      'training',
-      'id,profile_ref,date_local,time_local,timezone,status,minutes,actual_minutes',
-      training.map(({ id, profileId, date, time, status, minutes, actualMinutes }) => ({
-        id,
-        profile_ref: profileId,
-        date_local: date,
-        time_local: time,
-        timezone: profile.timezone,
-        status,
-        minutes,
-        actual_minutes: actualMinutes,
-      })),
-    )
   if (summaries) {
     archive.csv(
       'daily_summary',
@@ -282,7 +247,7 @@ async function profileFiles(
       await makeProfilePdf({ from, to, timezone: profile.timezone, scoreVersion, summaries }),
     )
   }
-  return { schemaVersion: source.schemaVersion, scoreVersion, from, to, profile, meals, training, summaries }
+  return { schemaVersion: source.schemaVersion, scoreVersion, from, to, profile, meals, summaries }
 }
 
 function accountFiles(archive: Archive, source: Account) {
@@ -350,8 +315,8 @@ export async function buildExport(source: ArchiveSource): Promise<Uint8Array> {
   const omissions =
     source.scope === 'profile'
       ? [
-          'Identité, identifiants internes, autres profils, médias, notes, symptômes et localisation exclus.',
-          'Repas : totaux uniquement, sans noms de plat ni ingrédients. Séances : statut, horaires et durées uniquement.',
+          'Identité, identifiants internes, autres profils, médias, notes et localisation exclus.',
+          'Repas : totaux uniquement, sans noms de plat ni ingrédients.',
           'La pseudonymisation ne prévient pas toute réidentification (dates, habitudes et cibles restent révélatrices).',
           ...(source.options.sections.includes('summaries')
             ? []
@@ -404,18 +369,15 @@ export async function buildExport(source: ArchiveSource): Promise<Uint8Array> {
             sleep: 'min',
             fatigue: 'sur 10',
             stress: 'sur 10',
-            minutes: 'min',
             score: 'sur 100',
             coverage: '%',
           },
           quantity:
             'Les portions et stocks suivent unit ou l’unité de référence de l’aliment ; composition des aliments pour 100 g ou 100 ml.',
           joins:
-            'Compte : *_id -> table correspondante ; kind + ref -> foods.id/recipes.id ; lignes repas -> meals.id, ingrédients -> recipes.id ; journal.(profile_id, consent_id) -> health_consents.(profile_id, id) ; sii_observations.(profile_id, consent_id) -> sii_consents.(profile_id, id). Profil : profile_ref -> profiles.id. Les pseudonymes ne sont valides que dans ce ZIP.',
+            'Compte : *_id -> table correspondante ; kind + ref -> foods.id/recipes.id ; lignes repas -> meals.id, ingrédients -> recipes.id ; journal.(profile_id, consent_id) -> health_consents.(profile_id, id). Profil : profile_ref -> profiles.id. Les pseudonymes ne sont valides que dans ce ZIP.',
           ...(source.scope === 'account'
             ? {
-                siiObservations:
-                  'Observations individuelles : date et fuseau IANA à la saisie ; observed_at (heure observée) et created_at (enregistrement) en UTC. Douleur et ballonnements : 0–10 ; Bristol : 1–7 ; urgence et évacuation incomplète : true/false. Zéro et false sont des valeurs renseignées, distinctes de null.',
                 foods:
                   'id identifie une version immuable ; family_id pointe sur foods.id de la version 1. status : active, superseded (remplacée), archived (archivée). Pour une version privée > 1, la provenance CIQUAL éventuelle décrit la fiche d’origine, pas les valeurs révisées.',
               }

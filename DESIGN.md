@@ -1,6 +1,6 @@
 ---
 name: Cadence
-description: Agenda des repas et séances du foyer
+description: Agenda des repas du foyer
 colors:
   primary: '#126049'
   deep: '#093d30'
@@ -46,7 +46,7 @@ Georgia pour les titres de page et les dates du semainier. DM Sans pour les comm
 
 ## Layout
 
-À partir de 971 px, le contenu se partage entre le travail en cours et les apports, l’aperçu ou l’éditeur. Sans séances, le formulaire dispose de toute la largeur utile, sans colonne vide. Jusqu’à 970 px, empiler les sections, proposer des raccourcis et ancrer les cinq actions principales en bas de l’écran.
+À partir de 971 px, le contenu se partage entre le travail en cours et les apports, l’aperçu ou l’éditeur. Jusqu’à 970 px, empiler les sections, proposer des raccourcis et ancrer les cinq actions principales en bas de l’écran.
 
 ## Elevation & Depth
 

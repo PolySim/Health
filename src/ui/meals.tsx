@@ -8,6 +8,7 @@ import {
   type Draft,
   type Feedback,
   type Line,
+  profileToday,
   type Meal,
   type Profile,
   type Workspace,
@@ -340,24 +341,23 @@ export function Planner({ data, profile, date, run, finish, source, actual }: Se
     }
   }
   const direct = useRef<{ signature: string; key: string } | undefined>(undefined)
-  const single = !draft.repeat && draft.portions.length === 1
-  const today = new Intl.DateTimeFormat('sv-SE', {
-    timeZone: person(current.profileId)?.timezone ?? profile.timezone,
-  }).format(new Date())
-  const consumed = draft.date <= today
+  const directEntry =
+    !draft.repeat &&
+    draft.portions.length === 1 &&
+    draft.date <= profileToday(person(active)?.timezone ?? profile.timezone)
   function normalizedDraft() {
     return { ...draft, portions: draft.portions.map((p) => ({ ...p, lines: clean(p.lines) })) }
   }
   function saveDirect() {
     const normalized = normalizedDraft()
-    const signature = JSON.stringify([normalized, consumed])
+    const signature = JSON.stringify(normalized)
     if (direct.current?.signature !== signature) direct.current = { signature, key: crypto.randomUUID() }
     run(
       {
         type: 'plan',
         draft: normalized,
         key: direct.current.key,
-        ...(consumed ? { consumed: true as const } : {}),
+        consumed: true,
       },
       () => finish(normalized),
     )
@@ -376,7 +376,9 @@ export function Planner({ data, profile, date, run, finish, source, actual }: Se
         if (event.target instanceof HTMLInputElement && event.target.closest('.c-date')) setPreview(undefined)
       }}
       onSubmit={submit(() => {
-        if (ready && !preview) review()
+        if (!ready || preview) return
+        if (directEntry) saveDirect()
+        else review()
       })}
     >
       <section className="w-stack">
@@ -599,27 +601,27 @@ export function Planner({ data, profile, date, run, finish, source, actual }: Se
             Ajouter aux repas existants sans les remplacer
           </label>
         )}
-        {single && (!preview || consumed) && (
-          <button
-            type="button"
-            className="primary"
-            disabled={!ready || !!conflicts.length}
-            onClick={(event) => {
-              if (event.currentTarget.form?.reportValidity()) saveDirect()
-            }}
-          >
-            {consumed ? 'Enregistrer comme consommé' : 'Planifier le repas'}
+        {directEntry && !preview && (
+          <button type="submit" className="primary" disabled={!ready}>
+            Ajouter le repas
           </button>
         )}
         {!preview ? (
-          <button disabled={!ready} className={single ? '' : 'primary'}>
-            Prévisualiser
+          <button
+            type="button"
+            disabled={!ready}
+            className={directEntry ? '' : 'primary'}
+            onClick={(event) => {
+              if (event.currentTarget.form?.reportValidity()) review()
+            }}
+          >
+            Planifier le repas
           </button>
         ) : (
           <>
             <button
               type="button"
-              className={single && consumed ? '' : 'primary'}
+              className="primary"
               disabled={!ready || (!!conflicts.length && !draft.allowExisting)}
               onClick={(event) => {
                 if (!event.currentTarget.form?.reportValidity()) return
@@ -629,7 +631,7 @@ export function Planner({ data, profile, date, run, finish, source, actual }: Se
               Confirmer la planification
             </button>
             <button type="button" onClick={() => setPreview(undefined)}>
-              Revoir l’aperçu
+              Retour à la saisie
             </button>
           </>
         )}
@@ -655,7 +657,12 @@ export function Planner({ data, profile, date, run, finish, source, actual }: Se
   )
 }
 
-const status = { planned: 'Prévu', done: 'Consommé', partial: 'Partiellement consommé', skipped: 'Ignoré' }
+export const mealStatus = {
+  planned: 'Prévu',
+  done: 'Consommé',
+  partial: 'Consommation partielle',
+  skipped: 'Ignoré',
+}
 function DeclareLeftover({ meal, run }: { meal: Meal; run: Run }) {
   return (
     <details className="day-batch">
@@ -709,12 +716,14 @@ export function Ingredients({ data, lines }: { data: Workspace; lines: Meal['pla
 export function DayMeal({
   data,
   meal,
+  canRecord,
   run,
   copy,
 }: {
   data: Workspace
   run: Run
   meal: Meal
+  canRecord: boolean
   copy: (meal: Meal, actual: boolean) => void
 }) {
   const actual = !!meal.actual.length
@@ -723,33 +732,46 @@ export function DayMeal({
   const [editing, setEditing] = useState(false)
   const planned = meal.status === 'planned'
   const ref = { id: meal.id, version: meal.version }
-  const record = (status: Meal['status'], entries: Meal['plan']) =>
-    run({ type: 'actual', ...ref, status, lines: clean(entries) }, () => setEditing(false))
+  const record = (entries: Meal['plan']) =>
+    run({ type: 'actual', ...ref, status: 'done', lines: clean(entries) }, () => setEditing(false))
+  const remove = (
+    <button
+      className="danger"
+      onClick={() => {
+        if (window.confirm(`Supprimer le repas « ${meal.name} » pour ce profil uniquement ?`))
+          run({ type: 'deleteMeal', ...ref })
+      }}
+    >
+      Supprimer le repas
+    </button>
+  )
   return (
     <article className="w-entry w-stack w-meal daily-meal" data-state={meal.status}>
       <div className="w-row">
         <time dateTime={`${meal.date}T${meal.time}`}>{meal.time.slice(0, 5)}</time>
         <h3>{meal.name}</h3>
-        <span>{status[meal.status]}</span>
+        <span>{mealStatus[meal.status]}</span>
       </div>
       {!editing && <Ingredients data={data} lines={items} />}
       <div className="w-row day-actions">
-        {!editing && planned && (
-          <button className="primary" onClick={() => record('done', meal.plan)}>
+        {!editing && planned && canRecord && (
+          <button className="primary" onClick={() => record(meal.plan)}>
             <Check aria-hidden="true" />
             Marquer comme consommé
           </button>
         )}
-        <button
-          className="quiet"
-          aria-expanded={editing}
-          onClick={() => {
-            if (editing) setLines(items)
-            setEditing(!editing)
-          }}
-        >
-          {editing ? 'Annuler' : 'Modifier les quantités'}
-        </button>
+        {canRecord && (
+          <button
+            className="quiet"
+            aria-expanded={editing}
+            onClick={() => {
+              if (editing) setLines(items)
+              setEditing(!editing)
+            }}
+          >
+            {editing ? 'Annuler' : 'Modifier les quantités'}
+          </button>
+        )}
         {!editing && (
           <div className="w-row day-secondary">
             <details>
@@ -781,15 +803,7 @@ export function DayMeal({
                   <button>Déplacer</button>
                 </form>
               )}
-              <button
-                className="danger"
-                onClick={() => {
-                  if (window.confirm(`Supprimer uniquement cette portion de ${meal.name} ?`))
-                    run({ type: 'deleteMeal', ...ref })
-                }}
-              >
-                Supprimer cette portion
-              </button>
+              {remove}
             </details>
             {actual && !data.leftovers.some((batch) => batch.sourceMealId === meal.id) && (
               <DeclareLeftover meal={meal} run={run} />
@@ -800,15 +814,15 @@ export function DayMeal({
       {editing && (
         <div className="w-stack">
           <Lines data={data} lines={lines} change={setLines} />
-          <div className="w-row">
-            <button className="primary" disabled={!valid(lines)} onClick={() => record('done', lines)}>
-              {meal.status === 'done' ? 'Enregistrer' : 'Enregistrer comme consommé'}
-            </button>
-            <button disabled={!valid(lines)} onClick={() => record('partial', lines)}>
-              Partiellement consommé
-            </button>
-            <button onClick={() => record('skipped', [])}>Ignorer</button>
-          </div>
+          {!lines.length ? (
+            <div className="w-row">{remove}</div>
+          ) : (
+            <div className="w-row">
+              <button className="primary" disabled={!valid(lines)} onClick={() => record(lines)}>
+                Enregistrer
+              </button>
+            </div>
+          )}
         </div>
       )}
     </article>

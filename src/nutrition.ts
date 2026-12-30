@@ -257,11 +257,11 @@ export type AssistedTargetInput = {
   sex?: 'homme' | 'femme'
   /** Indiquer toute circonstance rendant l’équation de repos inapplicable. */
   ineligible?: boolean
-  /** Coefficient global déjà confirmé (sport habituel inclus). */
+  /** Coefficient global d’activité saisi et confirmé. */
   activityFactor?: string
   /** Cible énergétique ponctuelle saisie à la place de la cible générale. */
   energyKcal?: string
-  /** Un seul modèle choisi, éventuellement combiné ; jamais de somme de séances. */
+  /** Paramètres nutritionnels facultatifs. */
   model?: { proteinPerKg?: string; carbsPerKg?: string; fatG?: string; fatPercent?: string; waterMl?: string }
   general?: Bounds
   locked?: Bounds

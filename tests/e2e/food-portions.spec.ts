@@ -158,7 +158,7 @@ test('Portions pratiques : de la bibliothèque aux grammes à préparer et à l�
     await expect(prepared(egg, '100')).toBeVisible()
     await expect(prepared(rice, '30')).toBeVisible()
 
-    await page.getByRole('button', { name: 'Prévisualiser', exact: true }).click()
+    await page.getByRole('button', { name: 'Planifier le repas', exact: true }).click()
     await expect(preparation.getByRole('status')).toHaveText('Aperçu prêt à confirmer.')
     // 100 g d’œuf + 30 g de riz blanc + 40 g de riz de démonstration.
     await expect(preparation.getByText('385 kcal', { exact: true })).toBeVisible()

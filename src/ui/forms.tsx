@@ -25,7 +25,6 @@ import { portionGrams, practicalPortion } from '../food-portions'
 import { LibraryPhoto } from './library-media'
 import { RecipeCard, RecipeForm } from './recipes'
 import { AssistedTargets } from './targets'
-import { SiiJournalSettings } from './sii-journal'
 
 export function Profiles({
   data,
@@ -42,17 +41,13 @@ export function Profiles({
   const mine = !data.profiles.length
   const self = data.profiles.find((p) => p.healthJournal !== 'unavailable')
   const healthProfile = self && (!self.archived || self.healthJournal !== 'disabled') ? self : undefined
-  const siiProfile =
-    profile?.siiJournal && profile.siiJournal !== 'unavailable'
-      ? profile
-      : data.profiles.find((p) => p.archived && (p.siiJournal === 'enabled' || p.siiJournal === 'outdated'))
   return (
     <>
       {!mine && (
         <nav className="entry-index" aria-label="Rubriques des réglages">
           <a href="#foyer">Foyer</a>
           {profile && <a href="#objectifs">Objectifs</a>}
-          {(siiProfile || healthProfile) && <a href="#journaux">Accords de santé</a>}
+          {healthProfile && <a href="#journaux">Accords de santé</a>}
           <a href="#exports">Exports</a>
           <a href="#compte">Compte</a>
         </nav>
@@ -201,34 +196,17 @@ export function Profiles({
                   assistés.
                 </p>
               ) : (
-                <AssistedTargets
-                  key={profile.healthJournal}
-                  profile={profile}
-                  training={data.training}
-                  date={date}
-                  run={run}
-                />
+                <AssistedTargets key={profile.healthJournal} profile={profile} date={date} run={run} />
               ))}
           </section>
         )}
       </div>
-      {(siiProfile || healthProfile) && (
+      {healthProfile && (
         <section className="entry-section w-stack">
           <h2 id="journaux" tabIndex={-1}>
             Accords de santé
           </h2>
-          <div className="w-split">
-            {siiProfile && (
-              <SiiJournalSettings
-                key={`${siiProfile.id}:${siiProfile.siiJournal}`}
-                profile={siiProfile}
-                run={run}
-              />
-            )}
-            {healthProfile && (
-              <HealthJournalSettings key={healthProfile.id} profile={healthProfile} run={run} />
-            )}
-          </div>
+          <HealthJournalSettings key={healthProfile.id} profile={healthProfile} run={run} />
         </section>
       )}
     </>
@@ -239,7 +217,7 @@ function HealthJournalSettings({ profile, run }: { profile: Profile; run: Run })
   const { id: profileId, healthJournal } = profile
   return (
     <section className="w-entry w-stack">
-      <h3>Poids et notes de séance · {profile.name}</h3>
+      <h3>Journal de santé · {profile.name}</h3>
       {healthJournal === 'disabled' ? (
         <form
           className="w-stack"
@@ -250,14 +228,14 @@ function HealthJournalSettings({ profile, run }: { profile: Profile; run: Run })
           })}
         >
           <p>
-            Notice {healthNoticeVersion} — Cet accord facultatif, distinct du journal SII, couvre les notes de
-            ressenti en séance et l’ancien journal (poids, sommeil, fatigue, stress et notes). Les personnes
-            connectées à ce compte peuvent consulter ces données. N’y inscrivez pas de données de tiers. Vous
-            pouvez retirer votre accord ici et supprimer les observations enregistrées.
+            Notice {healthNoticeVersion} — Cet accord facultatif couvre les données du journal (poids,
+            sommeil, fatigue, stress et notes). Les personnes connectées à ce compte peuvent consulter ces
+            données. N’y inscrivez pas de données de tiers. Vous pouvez retirer votre accord ici et supprimer
+            les observations enregistrées.
           </p>
           <label className="w-check">
             <input name="healthAgreement" type="checkbox" required />
-            J’accepte le suivi de santé distinct du journal SII pour mon propre profil.
+            J’accepte le suivi de santé pour mon propre profil.
           </label>
           <button className="primary">Autoriser le suivi de santé</button>
         </form>
@@ -270,9 +248,9 @@ function HealthJournalSettings({ profile, run }: { profile: Profile; run: Run })
             <summary>Retirer mon accord</summary>
             <div className="w-stack">
               <p>
-                Le retrait désactive le journal et supprime ses observations ainsi que les notes de ressenti
-                des séances, y compris leurs versions précédentes. Il ne modifie ni les objectifs déjà
-                confirmés ni les copies déjà téléchargées.
+                Le retrait désactive le journal et supprime ses observations ainsi que les anciennes notes de
+                ressenti, y compris leurs versions précédentes. Il ne modifie ni les objectifs déjà confirmés
+                ni les copies déjà téléchargées.
               </p>
               <button
                 className="danger"

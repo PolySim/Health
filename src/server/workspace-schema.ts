@@ -2,16 +2,12 @@ import { Decimal } from 'decimal.js'
 import { z } from 'zod'
 import {
   calendarBatchLimit,
-  calendarKinds,
   calendarModes,
   calendarWeekdays,
   civilDayOffset,
   ciqualQueryMax,
   foldFoodSearch,
   healthNoticeVersion,
-  siiNoticeVersion,
-  trainingGap,
-  trainingIntensities,
   type CiqualSearch,
   type Command,
   type View,
@@ -93,26 +89,20 @@ const targetModel = z
       Object.values(model).some((value) => value !== undefined) && (!model.fatG || !model.fatPercent),
     'Renseignez au moins une cible, avec les lipides en grammes ou en pourcentage, pas les deux.',
   )
-const assistedTargetInput = z
-  .strictObject({
-    population: z.literal('applicable-adult'),
-    calculateConsent: z.literal(true),
-    age: int(18, 120),
-    heightCm: inRange(50, 300),
-    sex: z.enum(['homme', 'femme']),
-    weight: z.discriminatedUnion('source', [
-      z.strictObject({ source: z.literal('input'), kg: assistedWeightSchema, date: workspaceDateSchema }),
-      z.strictObject({ source: z.literal('journal') }),
-    ]),
-    activityFactor: inRange(1, 5).optional(),
-    energyKcal: inRange(0, 100_000).optional(),
-    model: targetModel.optional(),
-    sessionId: workspaceIdSchema.optional(),
-  })
-  .refine(
-    ({ model, sessionId }) => !model || !sessionId,
-    'Choisissez des cibles saisies ou un seul modèle de séance.',
-  )
+const assistedTargetInput = z.strictObject({
+  population: z.literal('applicable-adult'),
+  calculateConsent: z.literal(true),
+  age: int(18, 120),
+  heightCm: inRange(50, 300),
+  sex: z.enum(['homme', 'femme']),
+  weight: z.discriminatedUnion('source', [
+    z.strictObject({ source: z.literal('input'), kg: assistedWeightSchema, date: workspaceDateSchema }),
+    z.strictObject({ source: z.literal('journal') }),
+  ]),
+  activityFactor: inRange(1, 5).optional(),
+  energyKcal: inRange(0, 100_000).optional(),
+  model: targetModel.optional(),
+})
 const bound = z
   .strictObject({ low: positive.optional(), high: positive.optional() })
   .refine(
@@ -196,10 +186,10 @@ const weeklyRepeat = z.strictObject({
 })
 const calendarCopy = z.strictObject({
   entries: z
-    .array(z.strictObject({ ...mealRef, kind: z.enum(calendarKinds) }))
+    .array(z.strictObject(mealRef))
     .min(1)
     .max(calendarBatchLimit)
-    .refine((refs) => new Set(refs.map(({ kind, id }) => `${kind}:${id}`)).size === refs.length),
+    .refine((refs) => new Set(refs.map(({ id }) => id)).size === refs.length),
   from: workspaceDateSchema,
   to: workspaceDateSchema,
   profileId: workspaceIdSchema.optional(),
@@ -240,47 +230,6 @@ const draft = z
       mode !== 'suggestion' || (portions.length === 1 && !repeat && !source && !favoriteId && !allowExisting),
     'Une suggestion concerne une seule portion et une seule date.',
   )
-const distance = decimal.refine((value) => new Decimal(value).lte(100_000))
-const elevation = int(0, 100_000)
-const training = z
-  .strictObject({
-    profileId: workspaceIdSchema,
-    date: workspaceDateSchema,
-    time,
-    name: label,
-    sport: label,
-    minutes: int(1, 1440),
-    sessionType: label.optional(),
-    distanceKm: distance.optional(),
-    elevationM: elevation.optional(),
-    intensity: z.enum(trainingIntensities).optional(),
-    sets: int(1, 1000).optional(),
-    reps: int(1, 1000).optional(),
-    recoverySeconds: int(0, 86_400).optional(),
-    status: z.enum(['planned', 'done', 'adapted', 'cancelled']),
-    actualMinutes: int(0, 1440).optional(),
-    actualDistanceKm: distance.optional(),
-    actualElevationM: elevation.optional(),
-    chronoSeconds: int(0, 86_400).optional(),
-    effort: int(1, 10).optional(),
-    targetModel: targetModel.optional(),
-    note: z
-      .string()
-      .max(4000)
-      .trim()
-      .min(1)
-      .refine((value) => !value.includes('\0'))
-      .optional(),
-  })
-  .refine(
-    ({ status, actualMinutes, actualDistanceKm, actualElevationM, chronoSeconds, effort, note }) =>
-      status === 'done' ||
-      status === 'adapted' ||
-      [actualMinutes, actualDistanceKm, actualElevationM, chronoSeconds, effort, note].every(
-        (value) => value === undefined,
-      ),
-    'Pas de réalisé pour une séance prévue ou annulée.',
-  )
 const journal = z
   .strictObject({
     profileId: workspaceIdSchema,
@@ -303,24 +252,6 @@ const journal = z
     'Renseignez au moins une observation.',
   )
 const profileDate = { profileId: workspaceIdSchema, date: workspaceDateSchema }
-const siiText = longText.pipe(z.string().trim().min(1)).optional()
-const siiObservation = z
-  .strictObject({
-    ...profileDate,
-    time,
-    pain: int(0, 10).optional(),
-    bloating: int(0, 10).optional(),
-    bristol: int(1, 7).optional(),
-    urgency: z.boolean().optional(),
-    incomplete: z.boolean().optional(),
-    context: siiText,
-    note: siiText,
-  })
-  .refine(
-    ({ pain, bloating, bristol, urgency, incomplete, context, note }) =>
-      [pain, bloating, bristol, urgency, incomplete, context, note].some((value) => value !== undefined),
-    'Renseignez au moins une observation.',
-  )
 
 // Les entrées sont des valeurs JSON : supprimer les propriétés optionnelles explicitement
 // undefined assure aussi la compatibilité avec exactOptionalPropertyTypes.
@@ -377,50 +308,13 @@ export const commandSchema = z
       parts: positive,
       key: planKey,
     }),
-    z.strictObject({ type: z.literal('consumeLeftover'), ...mealRef, parts: decimal }),
-    z
-      .strictObject({
-        type: z.literal('actual'),
-        ...mealRef,
-        status: z.enum(['planned', 'done', 'partial', 'skipped']),
-        lines: z.array(line).max(64),
-      })
-      .refine(
-        ({ status, lines }) => (status === 'done' || status === 'partial') === lines.length > 0,
-        'Renseignez le réel seulement pour un repas consommé.',
-      ),
+    z.strictObject({ type: z.literal('consumeLeftover'), ...mealRef, parts: positive }),
+    z.strictObject({ type: z.literal('actual'), ...mealRef, status: z.literal('done'), lines }),
     z.strictObject({ type: z.literal('reschedule'), ...mealRef, date: workspaceDateSchema, time }),
     z.strictObject({ type: z.literal('deleteMeal'), ...mealRef }),
     z.strictObject({ type: z.literal('undo'), groupId: workspaceIdSchema }),
     z.strictObject({ type: z.literal('water'), ...profileDate, ml: int(-10_000, 10_000) }),
-    z.strictObject({ type: z.literal('close'), ...profileDate, closed: z.boolean(), skipOpen: z.boolean() }),
-    z
-      .strictObject({
-        type: z.literal('training'),
-        entry: training,
-        id: workspaceIdSchema.optional(),
-        expectedVersion: version.optional(),
-        repeat: fixedRepeat.optional(),
-        noteConsent: z.literal(true).optional(),
-      })
-      .refine(
-        ({ id, expectedVersion, repeat, noteConsent, entry }) =>
-          (id || expectedVersion === undefined) &&
-          (!repeat || (!id && entry.status === 'planned')) &&
-          (entry.note === undefined || noteConsent === true),
-      ),
-    z.strictObject({ type: z.literal('saveTrainingTemplate'), ...mealRef }),
-    z.strictObject({
-      type: z.literal('deleteTrainingTemplate'),
-      id: workspaceIdSchema,
-      profileId: workspaceIdSchema,
-    }),
-    z.strictObject({
-      type: z.literal('trainingGap'),
-      profileId: workspaceIdSchema,
-      minutes: int(trainingGap.min, trainingGap.max).nullable(),
-    }),
-    z.strictObject({ type: z.literal('confirmTrainingSnack'), ...mealRef, revision, key: planKey }),
+    z.strictObject({ type: z.literal('close'), ...profileDate, closed: z.boolean() }),
     z.strictObject({
       type: z.literal('enableHealthJournal'),
       profileId: workspaceIdSchema,
@@ -428,23 +322,6 @@ export const commandSchema = z
     }),
     z.strictObject({ type: z.literal('withdrawHealthJournal'), profileId: workspaceIdSchema }),
     z.strictObject({ type: z.literal('journal'), entry: journal }),
-    z.strictObject({
-      type: z.literal('enableSiiJournal'),
-      profileId: workspaceIdSchema,
-      noticeVersion: z.literal(siiNoticeVersion),
-      accepted: z.literal(true),
-      expectedConsentRevision: z.string().regex(/^(0|[1-9][0-9]{0,18})$/),
-    }),
-    z.strictObject({
-      type: z.literal('withdrawSiiJournal'),
-      profileId: workspaceIdSchema,
-      consentId: workspaceIdSchema,
-    }),
-    z.strictObject({
-      type: z.literal('recordSiiObservation'),
-      consentId: workspaceIdSchema,
-      entry: siiObservation,
-    }),
     z.strictObject({
       type: z.literal('shopping'),
       key: workspaceIdSchema,
@@ -472,10 +349,8 @@ export const viewSchema = z
     to: workspaceDateSchema.optional(),
     original: z.boolean().optional(),
     healthJournal: z.literal(true).optional(),
-    siiJournal: z.literal(true).optional(),
     profileIds: z.array(workspaceIdSchema).max(64).optional(),
     calendarMode: z.enum(calendarModes).optional(),
-    calendarKind: z.enum([...calendarKinds, 'all']).optional(),
   })
   .refine(
     (view) => rangeValid(view.from ?? view.date, view.to ?? view.date),

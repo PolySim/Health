@@ -2,7 +2,7 @@
 
 **Campagne locale (migration 017) :** 100 tests Vitest réussis (calculs et intégration PostgreSQL 17) et 38 tests Playwright réussis (19 scénarios sur chacun des deux formats Chromium). Les migrations ont été appliquées sur des bases jetables ; un jeu historique a également été relu après application de 017. Lint, types et build réussis. CI distante non exécutée.
 
-Les contrôles utilisent uniquement des comptes et des données fictives. Reproduction : `pnpm test:postgres --e2e` ; cas mobile **360 px** et desktop. Pour capturer le dîner, le dossier et le Journal SII : `CADENCE_VISUAL_EVIDENCE=true pnpm test:postgres --e2e --grep 'T03|T16|Journal SII'`.
+Les contrôles utilisent uniquement des comptes et des données fictives. Reproduction : `pnpm test:postgres --e2e` ; cas mobile **360 px** et desktop. Pour capturer le dîner et le dossier : `CADENCE_VISUAL_EVIDENCE=true pnpm test:postgres --e2e --grep 'T03|T16'`.
 
 | ID  | Preuve et portée                                                                                                                                                                                                                                       |
 | --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -15,12 +15,11 @@ Les contrôles utilisent uniquement des comptes et des données fictives. Reprod
 | T07 | Révision d’un aliment et poids du journal ; anciens prévus, réels et bilan clôturé intacts, `workspace.test.ts`, `food-revisions.spec.ts`.                                                                                                             |
 | T08 | 150 g à 20 g/100 g → 30 g, ml injustifiés refusés, `nutrition.test.ts`.                                                                                                                                                                                |
 | T09 | Rendement 900 g → un tiers pour 300 g sans recompte, `nutrition.test.ts`.                                                                                                                                                                              |
-| T10 | Réel et projection indépendants du plan, partiel et ignoré, `workspace.test.ts`.                                                                                                                                                                       |
+| T10 | Ajout consommé, retrait d’un aliment, suppression, maintien des statuts historiques, `workspace.test.ts`.                                                                                                                                              |
 | T11 | 2 499,6 kcal ; note indépendante à 91/100 et 90 % de couverture, `nutrition.test.ts`, `targets.spec.ts`.                                                                                                                                               |
 | T12 | 70 % et aucune note, `nutrition.test.ts`.                                                                                                                                                                                                              |
 | T13 | Trois jours éligibles : pas de tendance automatique, `workspace.test.ts`.                                                                                                                                                                              |
 | T14 | 19 h Europe/Paris conservé, déplacement ciblé sans duplication, `workspace.test.ts`, `calendar.spec.ts`.                                                                                                                                               |
-| T15 | Annulation manuelle contrôlée sans augmentation automatique ni changement historique, `workspace.test.ts`, `training.spec.ts`. Pas d’import connecté dans ce périmètre.                                                                                |
 | T16 | Dîner partagé dans un dossier individuel : téléchargé dans Chromium, seul le profil demandé apparaît, références étrangères exclues, `export.spec.ts`, `export.test.ts`.                                                                               |
 | T17 | **Partiel.** Expiration, révocation, attribution, décimaux et plusieurs historiques vérifiés, `export.test.ts`. Le manifeste marque la sauvegarde compte partielle ; pas de preuve de fidélité exhaustive de toutes les tables ni de reprise hors ZIP. |
 | T18 | Suppression de profil et révocation de ses exports, profil frère préservé, `workspace.test.ts`, `profile-deletion.spec.ts`. Tests de purge média et effacement de compte distincts. Pas d’exercice de restauration après purge sur un R2 réel.         |
@@ -29,11 +28,11 @@ Les contrôles utilisent uniquement des comptes et des données fictives. Reprod
 | T21 | 4/5 déclenche une tendance, correction à 2/5 la retire, `workspace.test.ts`.                                                                                                                                                                           |
 | T22 | Retour sur l’ancienne route sous une autre session ne rend pas les données de A, `account-history.spec.ts`. Pas de preuve pour tous les comportements BFCache de Safari et Firefox.                                                                    |
 
-## Journal SII (migration 017)
+## Nutrition seule
 
-- `sii-journal.test.ts` : consentement explicite, identifiant d’accord obligatoire et bornes de saisie. `workspace.test.ts` : saisie et retrait obsolètes rejetés après attente du verrou sur deux connexions, historique intact et non transmis par défaut, heures répétées ou sautées refusées et RLS vérifiée entre comptes.
-- `export.test.ts` : JSON/CSV avec `0` et `false` distincts de l’absence, exclusion du dossier pour un tiers, GET et PUT déjà en vol neutralisés, objets révoqués purgés par le worker et aucune ligne SII après suppression du compte.
-- `sii-journal.spec.ts` et `account-deletion.spec.ts` : Journal SII, refus des heures ambiguë du 25/10 et inexistante du 29/03 à Paris, retrait et ancien lien révoqué ; compte avec SII actif effacé, deux sessions fermées et ZIP devenu inaccessible. Les scénarios SII et de suppression ont également réussi en campagne ciblée (10 tests Chromium desktop et 360 px).
+- `household.spec.ts` : ajout direct, modification, suppression du dernier ingrédient, annulation et isolation des profils.
+- `workspace.test.ts` : refus des anciennes commandes, invitations et reçus versionnés, apports historiques conservés.
+- `export.test.ts` : anciennes archives inaccessibles, nouvelles archives limitées aux données actuelles et effacement du compte vérifié.
 
 ## Limites de livraison
 

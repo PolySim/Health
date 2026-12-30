@@ -29,33 +29,6 @@
     border-block: 1px solid var(--line);
     padding-block: 24px;
   }
-  & .daily-empty + .daily-section {
-    margin: 0;
-    padding: 0;
-    border: 0;
-  }
-  & .daily-sessions {
-    list-style: none;
-    padding: 0;
-    margin: 0;
-  }
-  & .daily-sessions li {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 4px 16px;
-    align-items: baseline;
-    padding-block: 12px;
-    border-top: 1px solid var(--line);
-  }
-  & .daily-sessions li span:first-of-type {
-    flex: 1 1 10rem;
-    font-weight: 600;
-  }
-  & .daily-sessions li span:last-child {
-    margin-left: auto;
-    font-size: 0.9rem;
-    color: var(--muted);
-  }
   & .daily-water [aria-live] {
     text-align: right;
     color: var(--accent);

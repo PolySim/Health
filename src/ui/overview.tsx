@@ -1,7 +1,7 @@
 import { Select, Choice } from './select'
 import { DateField } from './date-field'
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
-import { ArrowRightLeft, Droplets, Dumbbell, Plus, Utensils } from 'lucide-react'
+import { ArrowRightLeft, Droplets, Plus, Utensils } from 'lucide-react'
 import './agenda.css'
 import './daily.css'
 import {
@@ -13,13 +13,13 @@ import {
   nutrients,
   shiftCivilDate,
   type CalendarCopy,
-  type CalendarKind,
   type CalendarMove,
   type Bounds,
   type Draft,
   type Feedback,
   type InsightWarning,
   type LeftoverPortion,
+  profileToday,
   type Meal,
   type MealSuggestion,
   type Nutrient,
@@ -46,7 +46,7 @@ import {
   unit,
   type Run,
 } from './common'
-import { DayMeal, Ingredients } from './meals'
+import { DayMeal, Ingredients, mealStatus } from './meals'
 
 type Context = {
   data: Workspace
@@ -197,32 +197,28 @@ function closeDayDetails(event: KeyboardEvent<HTMLDivElement>) {
   details.querySelector('summary')?.focus()
 }
 
-const leftoverStatus = {
-  planned: 'Réservé',
-  done: 'Consommé',
-  partial: 'Partiellement consommé',
-  skipped: 'Ignoré',
-}
 function LeftoverMeal({
   data,
   meal,
   leftover,
+  canRecord,
   run,
 }: {
   data: Workspace
   meal: Meal
+  canRecord: boolean
   leftover: LeftoverPortion
   run: Run
 }) {
   const ref = { id: meal.id, version: meal.version }
   const planned = meal.status === 'planned'
-  const record = (parts: string) => run({ type: 'consumeLeftover', ...ref, parts })
+  const record = () => run({ type: 'consumeLeftover', ...ref, parts: leftover.parts })
   return (
     <article className="w-entry w-stack daily-meal" data-state={meal.status}>
       <div className="w-row">
         <time dateTime={`${meal.date}T${meal.time}`}>{meal.time.slice(0, 5)}</time>
         <h3>{meal.name}</h3>
-        <span>{leftoverStatus[meal.status]}</span>
+        <span>{planned ? 'Réservé' : mealStatus[meal.status]}</span>
       </div>
       <p>Prévu : {partsLabel(leftover.parts)}</p>
       <Ingredients data={data} lines={meal.plan} />
@@ -234,43 +230,35 @@ function LeftoverMeal({
       )}
       {!data.summary?.closed && (
         <>
-          {planned && (
+          {planned && canRecord && (
             <div className="w-row">
-              <button className="primary" onClick={() => record(leftover.parts)}>
+              <button className="primary" onClick={record}>
                 Consommé tel quel
               </button>
-              <button onClick={() => record('0')}>Ignorer</button>
             </div>
           )}
-          <details>
-            <summary>{planned ? 'Ajuster, déplacer ou retirer' : 'Supprimer cette portion'}</summary>
-            {planned && (
-              <>
-                <form className="w-row" onSubmit={submit((get) => record(decimal(get('parts'))))}>
-                  <label>
-                    Parts consommées
-                    <input name="parts" {...numeric} required />
-                  </label>
-                  <button>Enregistrer et libérer l’inutilisé</button>
-                </form>
-                <form
-                  className="w-row"
-                  onSubmit={submit((get) =>
-                    run({ type: 'reschedule', ...ref, date: get('date'), time: get('time') }),
-                  )}
-                >
-                  <label>
-                    Nouvelle date
-                    <DateField required name="date" defaultValue={meal.date} />
-                  </label>
-                  <label>
-                    Heure
-                    <input required name="time" type="time" defaultValue={meal.time} />
-                  </label>
-                  <button>Déplacer</button>
-                </form>
-              </>
-            )}
+          {planned && (
+            <details>
+              <summary>Déplacer le repas</summary>
+              <form
+                className="w-row"
+                onSubmit={submit((get) =>
+                  run({ type: 'reschedule', ...ref, date: get('date'), time: get('time') }),
+                )}
+              >
+                <label>
+                  Nouvelle date
+                  <DateField required name="date" defaultValue={meal.date} />
+                </label>
+                <label>
+                  Heure
+                  <input required name="time" type="time" defaultValue={meal.time} />
+                </label>
+                <button>Déplacer</button>
+              </form>
+            </details>
+          )}
+          <div className="w-row">
             <button
               className="danger"
               onClick={() => {
@@ -284,16 +272,14 @@ function LeftoverMeal({
                   run({ type: 'deleteMeal', ...ref })
               }}
             >
-              {planned ? 'Retirer et libérer les parts' : 'Supprimer cette portion'}
+              Supprimer le repas
             </button>
-          </details>
+          </div>
         </>
       )}
     </article>
   )
 }
-
-const sessionStatus = { planned: 'Prévue', done: 'Réalisée', adapted: 'Adaptée', cancelled: 'Annulée' }
 
 function DayEnergy({ summary: s }: { summary: Summary }) {
   const target = s.targets.kcal
@@ -366,8 +352,8 @@ export function Day({
     profileId = profile.id
   const relevant = (x: { date: string; profileId: string }) => x.date === date && x.profileId === profileId
   const meals = data.meals.filter(relevant).sort((a, b) => a.time.localeCompare(b.time))
-  const sessions = data.training.filter(relevant).sort((a, b) => a.time.localeCompare(b.time))
   const s = data.summary
+  const canRecord = !s?.closed && date <= profileToday(profile.timezone)
   const open = meals.filter((m) => m.status === 'planned').length
   function water(ml: number) {
     run({ type: 'water', profileId, date, ml })
@@ -408,30 +394,25 @@ export function Day({
         {meals.map((m) => {
           const key = `${m.id}:${m.version}`
           return m.leftover ? (
-            <LeftoverMeal key={key} data={data} meal={m} leftover={m.leftover} run={run} />
+            <LeftoverMeal
+              canRecord={canRecord}
+              key={key}
+              data={data}
+              meal={m}
+              leftover={m.leftover}
+              run={run}
+            />
           ) : (
-            <DayMeal key={key} data={data} meal={m} run={run} copy={copy} />
+            <DayMeal
+              canRecord={canRecord && m.status !== 'skipped'}
+              key={key}
+              data={data}
+              meal={m}
+              run={run}
+              copy={copy}
+            />
           )
         })}
-        <div className="w-between daily-section">
-          <h2>Séances</h2>
-          <button onClick={() => navigate('training')}>Gérer les séances</button>
-        </div>
-        {sessions.length ? (
-          <ul className="daily-sessions">
-            {sessions.map((t) => (
-              <li key={t.id}>
-                <time>{t.time}</time>
-                <span>{t.name}</span>
-                <span>
-                  {sessionStatus[t.status]} · {t.actualMinutes ?? t.minutes} min
-                </span>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p>Aucune séance prévue.</p>
-        )}
       </section>
       <div className="w-stack daily-side">
         {s && <DayMacros summary={s} />}
@@ -469,39 +450,13 @@ export function Day({
           </div>
         </section>
         <div className="daily-section w-row">
-          <button
-            onClick={() => {
-              if (
-                !s?.closed &&
-                open &&
-                !window.confirm(
-                  `Clôturer la journée de ${profile.name} en ignorant les repas encore prévus (${open}) ?`,
-                )
-              )
-                return
-              run({ type: 'close', date, profileId, closed: !s?.closed, skipOpen: !s?.closed && !!open })
-            }}
-          >
+          <button onClick={() => run({ type: 'close', date, profileId, closed: !s?.closed })}>
             {s?.closed ? 'Rouvrir la journée' : 'Clôturer la journée'}
           </button>
-          {profile.siiJournal === 'enabled' && (
-            <button className="quiet" onClick={() => navigate('journal')}>
-              Ouvrir le journal SII
-            </button>
-          )}
         </div>
       </div>
     </div>
   )
-}
-const calendarKindText: Record<CalendarKind, string> = { meal: 'Repas', training: 'Séance' }
-const calendarStatus = {
-  planned: 'Prévu',
-  done: 'Terminé',
-  partial: 'Partiel',
-  skipped: 'Ignoré',
-  adapted: 'Adaptée',
-  cancelled: 'Annulée',
 }
 const fullDate = (date: string) =>
   localDate(date).toLocaleDateString('fr-FR', { dateStyle: 'full', timeZone: 'UTC' })
@@ -514,12 +469,6 @@ const reviewDate = (date: string) =>
     timeZone: 'UTC',
   })
 const calendarWeekLabels = ['Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi', 'Dimanche']
-type AgendaEntry = Pick<Meal, 'id' | 'profileId' | 'name' | 'date' | 'time' | 'version'> & {
-  kind: CalendarKind
-  status: keyof typeof calendarStatus
-  meal?: Meal
-}
-const agendaId = ({ kind, id }: AgendaEntry) => `${kind}:${id}`
 
 function CalendarReview({ feedback, people }: { feedback: Feedback; people: Profile[] }) {
   const heading = useRef<HTMLHeadingElement>(null)
@@ -540,9 +489,8 @@ function CalendarReview({ feedback, people }: { feedback: Feedback; people: Prof
       {review && (
         <ul>
           {review.entries.map((entry) => (
-            <li key={`${entry.kind}:${entry.id}`}>
-              {calendarKindText[entry.kind]} · {entry.name} ·{' '}
-              {people.find((p) => p.id === entry.sourceProfileId)?.name}
+            <li key={entry.id}>
+              Repas · {entry.name} · {people.find((p) => p.id === entry.sourceProfileId)?.name}
               {entry.profileId !== entry.sourceProfileId &&
                 ` → ${people.find((p) => p.id === entry.profileId)?.name}`}
               <br />
@@ -566,7 +514,7 @@ function CopyAgenda({
   people,
   run,
 }: {
-  entries: AgendaEntry[]
+  entries: Meal[]
   date: string
   range: { from: string; to: string }
   people: Profile[]
@@ -583,7 +531,7 @@ function CopyAgenda({
       ? entry.date >= week.from && entry.date <= week.to
       : scope === 'day'
         ? entry.date === day
-        : selected.includes(agendaId(entry)),
+        : selected.includes(entry.id),
   )
   const from = scope === 'week' ? week.from : scope === 'day' ? day : (chosen[0]?.date ?? date)
   return (
@@ -598,7 +546,7 @@ function CopyAgenda({
             from,
             to: get('destination'),
             allowExisting: get('allow') === 'on',
-            entries: chosen.map(({ id, kind, version }) => ({ id, kind, version })),
+            entries: chosen.map(({ id, version }) => ({ id, version })),
             ...(profileId && { profileId }),
           }
           run({ type: 'previewCalendarCopy', draft }, (feedback) =>
@@ -638,16 +586,16 @@ function CopyAgenda({
           <fieldset className="w-stack">
             <legend>Entrées à copier</legend>
             {entries.map((entry) => (
-              <label key={agendaId(entry)} className="w-check">
+              <label key={entry.id} className="w-check">
                 <input
                   type="checkbox"
-                  checked={selected.includes(agendaId(entry))}
+                  checked={selected.includes(entry.id)}
                   onChange={(e) => {
-                    const id = agendaId(entry)
+                    const id = entry.id
                     setSelected(e.target.checked ? [...selected, id] : selected.filter((item) => item !== id))
                   }}
                 />
-                {pretty(entry.date)}, {entry.time} · {calendarKindText[entry.kind]} · {entry.name} ·{' '}
+                {pretty(entry.date)}, {entry.time} · Repas · {entry.name} ·{' '}
                 {people.find((p) => p.id === entry.profileId)?.name}
               </label>
             ))}
@@ -994,7 +942,7 @@ function calendarPreview(day: Summary) {
 type AgendaDays = {
   previews: Map<string, NonNullable<ReturnType<typeof calendarPreview>>>
   days: string[]
-  byDay: Map<string, AgendaEntry[]>
+  byDay: Map<string, Meal[]>
   showDay: (date: string) => void
 }
 
@@ -1050,7 +998,7 @@ function AgendaMonth({ days, byDay, active, showDay, previews }: AgendaDays & { 
           >
             <time dateTime={date}>{Number(date.slice(8))}</time>
             {events.slice(0, 2).map((entry) => (
-              <span key={agendaId(entry)}>
+              <span key={entry.id}>
                 {entry.time} {entry.name}
               </span>
             ))}
@@ -1169,26 +1117,24 @@ function AgendaBoard({
               <div className="ag-slot" key={dayParts[i]}>
                 {group.map((entry) => {
                   const owner = people.find((p) => p.id === entry.profileId)!
-                  const meal = entry.kind === 'meal'
-                  const Icon = meal ? Utensils : Dumbbell
                   return (
-                    <article key={agendaId(entry)}>
+                    <article key={entry.id}>
                       <button
                         type="button"
                         className="ag-event"
-                        onClick={() => navigate(meal ? 'today' : 'training', { date, profileId: owner.id })}
+                        onClick={() => navigate('today', { date, profileId: owner.id })}
                       >
                         <time dateTime={`${date}T${entry.time}`}>
-                          <Icon aria-hidden="true" />
+                          <Utensils aria-hidden="true" />
                           {entry.time}
                         </time>
                         <strong>{entry.name}</strong>
                         <span>
-                          <span className="ag-hidden">{calendarKindText[entry.kind]} de </span>
-                          {owner.name} · {calendarStatus[entry.status]}
+                          <span className="ag-hidden">Repas de </span>
+                          {owner.name} · {mealStatus[entry.status]}
                         </span>
                       </button>
-                      {entry.meal?.status === 'planned' && (
+                      {entry.status === 'planned' && (
                         <button
                           className="ag-shift"
                           type="button"
@@ -1264,23 +1210,14 @@ export function Calendar(context: Context) {
   const people = data.profiles.filter((p) => !p.archived)
   const visible = people.filter((p) => !view.profileIds || view.profileIds.includes(p.id))
   const visibleIds = new Set(visible.map((p) => p.id))
-  const entries: AgendaEntry[] = [
-    ...(view.calendarKind === 'training'
-      ? []
-      : data.meals.map((meal) => ({ ...meal, meal, kind: 'meal' as const }))),
-    ...(view.calendarKind === 'meal'
-      ? []
-      : data.training.map((entry) => ({ ...entry, kind: 'training' as const }))),
-  ]
+  const entries = data.meals
     .filter((entry) => visibleIds.has(entry.profileId) && entry.date >= range.from && entry.date <= range.to)
     .sort(
       (a, b) =>
         a.date.localeCompare(b.date) || a.time.localeCompare(b.time) || a.name.localeCompare(b.name, 'fr'),
     )
-  const copyable = entries.filter(
-    (e) => e.status === 'planned' && (!e.meal || (!e.meal.leftover && e.meal.plan.length)),
-  )
-  const byDay = new Map<string, AgendaEntry[]>()
+  const copyable = entries.filter((e) => e.status === 'planned' && !e.leftover && e.plan.length)
+  const byDay = new Map<string, Meal[]>()
   for (const entry of entries) {
     const group = byDay.get(entry.date) ?? []
     group.push(entry)
@@ -1294,9 +1231,7 @@ export function Calendar(context: Context) {
     navigate('calendar', { date, calendarMode: 'day' })
   }
   const nutrition =
-    visibleIds.has(profile.id) &&
-    view.calendarKind !== 'training' &&
-    data.calendarNutrition?.profileId === profile.id
+    visibleIds.has(profile.id) && data.calendarNutrition?.profileId === profile.id
       ? data.calendarNutrition.days.filter((day) => day.date >= range.from && day.date <= range.to)
       : []
   const detail = mode === 'day' ? nutrition.find((day) => day.date === view.date) : undefined
@@ -1305,7 +1240,7 @@ export function Calendar(context: Context) {
     const preview = calendarPreview(day)
     if (preview) previews.set(day.date, preview)
   }
-  const boardKey = JSON.stringify([view.date, mode, view.calendarKind, view.profileIds, profile.id])
+  const boardKey = JSON.stringify([view.date, mode, view.profileIds, profile.id])
   const period =
     mode === 'month'
       ? localDate(view.date).toLocaleDateString('fr-FR', { month: 'long', year: 'numeric', timeZone: 'UTC' })
@@ -1327,20 +1262,6 @@ export function Calendar(context: Context) {
             <Choice value="day">Jour</Choice>
             <Choice value="week">Semaine</Choice>
             <Choice value="month">Mois</Choice>
-          </Select>
-        </label>
-        <label>
-          Type d’entrée
-          <Select
-            value={view.calendarKind ?? 'all'}
-            onValueChange={(nextValue) => {
-              const value = nextValue
-              navigate('calendar', { calendarKind: value === 'meal' || value === 'training' ? value : 'all' })
-            }}
-          >
-            <Choice value="all">Repas et séances</Choice>
-            <Choice value="meal">Repas</Choice>
-            <Choice value="training">Séances</Choice>
           </Select>
         </label>
         <fieldset className="w-row">
@@ -1391,13 +1312,11 @@ export function Calendar(context: Context) {
           showDay={showDay}
         />
       )}
-      {detail &&
-        (previews.has(detail.date) ||
-          entries.some((entry) => entry.kind === 'meal' && entry.profileId === profile.id)) && (
-          <div className="daily-sheet ag-nutrition-detail">
-            <Totals summary={detail} name={profile.name} />
-          </div>
-        )}
+      {detail && (previews.has(detail.date) || entries.some((entry) => entry.profileId === profile.id)) && (
+        <div className="daily-sheet ag-nutrition-detail">
+          <Totals summary={detail} name={profile.name} />
+        </div>
+      )}
       {!!copyable.length && (
         <CopyAgenda
           key={`copy:${boardKey}`}

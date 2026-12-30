@@ -8,8 +8,6 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import {
   calendarRange,
   healthNoticeVersion,
-  siiNoticeVersion,
-  siiTimezoneUnavailable,
   type CalendarCopy,
   type CalendarMove,
   type AssistedTargetRequest,
@@ -17,11 +15,11 @@ import {
   type Draft,
   type Food,
   type Line,
-  type Training,
 } from '../src/contracts'
 import { pool } from '../src/server/db.server'
 import { buildExport } from '../src/server/export-archive'
 import { listExports, readExport } from '../src/server/export.server'
+import { commandSchema, viewSchema } from '../src/server/workspace-schema'
 import {
   acceptConsent,
   acceptConsentWithRights,
@@ -239,7 +237,7 @@ async function startDb() {
   )
   await admin.query(
     `INSERT INTO public.cadence_sii_consents (owner_id,profile_id,id,notice_version) VALUES ($1,$2,$3,$4)`,
-    [owner, profileId, consentId, siiNoticeVersion],
+    [owner, profileId, consentId, 'v1'],
   )
   await admin.query(
     `INSERT INTO public.cadence_sii_observations (owner_id,profile_id,id,consent_id,date,observed_at,timezone,pain)
@@ -247,6 +245,7 @@ async function startDb() {
     [owner, profileId, observationId, consentId, recordedOn, observedAt],
   )
   await admin.query(await readFile(new URL('../migrations/018_sii_timezone.sql', import.meta.url), 'utf8'))
+  await admin.query(await readFile(new URL('../migrations/019_nutrition_only.sql', import.meta.url), 'utf8'))
   await maintenance.query(`CREATE ROLE "${pg.login}" LOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS`)
   loginCreated = true
   await maintenance.query(`GRANT cadence_scope TO "${pg.login}"`)
@@ -279,6 +278,48 @@ async function counts(owner: string) {
   return rows[0]
 }
 
+it('rejette les anciens contrats de saisie et de lecture, sans refuser la planification explicite', () => {
+  const id = randomUUID()
+  const actual = { type: 'actual', id, version: 1, lines: grams(id, '100') }
+  expect(commandSchema.safeParse({ ...actual, status: 'done' }).success).toBe(true)
+  for (const command of [
+    { ...actual, status: 'partial' },
+    { ...actual, status: 'skipped', lines: [] },
+    { ...actual, status: 'done', lines: [] },
+    { type: 'close', date, profileId: id, closed: true, skipOpen: true },
+    {
+      type: 'training',
+      entry: {
+        profileId: id,
+        date,
+        time: '12:00',
+        name: 'Course fictive',
+        sport: 'Course',
+        minutes: 25,
+        status: 'planned',
+      },
+    },
+    {
+      type: 'enableSiiJournal',
+      profileId: id,
+      accepted: true,
+      noticeVersion: 'v1',
+      expectedConsentRevision: '0',
+    },
+  ])
+    expect(commandSchema.safeParse(command).success).toBe(false)
+  expect(viewSchema.safeParse({ date, calendarMode: 'week' }).success).toBe(true)
+  expect(viewSchema.safeParse({ date, calendarMode: 'week', calendarKind: 'training' }).success).toBe(false)
+  expect(viewSchema.safeParse({ date, profileId: id, siiJournal: true }).success).toBe(false)
+  expect(
+    commandSchema.safeParse({
+      type: 'plan',
+      key: 'future',
+      draft: draftFor([{ profileId: id, lines: grams(id, '100') }], { date: '2099-01-02' }),
+    }).success,
+  ).toBe(true)
+})
+
 // Preuve partielle T01 (domaine, pas HTTP/Better Auth ni médias) et T18 (SQL, pas de bucket).
 // T07 : une correction d’aliment est une nouvelle référence ; une observation de poids
 // ne recalcule jamais les cibles enregistrées ni les bilans clôturés.
@@ -305,7 +346,7 @@ describe.skipIf(!pg.socket)('Domaine workspace sur PostgreSQL isolé', () => {
   })
 
   it('Migration 017 : aucune conversion du poids ni du consentement antérieurs', async () => {
-    const view = { date, profileId: legacyProfileId, siiJournal: true } as const
+    const view = { date, profileId: legacyProfileId }
     const before = await exportAccountData(legacyOwner)
     expect(before.journal).toEqual([
       expect.objectContaining({ id: legacyJournalId, weight: '64.125', sleep: 0 }),
@@ -313,446 +354,34 @@ describe.skipIf(!pg.socket)('Domaine workspace sur PostgreSQL isolé', () => {
     expect(before.healthConsents).toEqual([
       expect.objectContaining({ id: legacyHealthConsent, revoked_at: null }),
     ])
-    expect(before.siiConsents).toEqual([])
-    const profile = (await getWorkspace(legacyOwner, view)).profiles[0]!
-    expect(profile).toMatchObject({ healthJournal: 'enabled', siiJournal: 'disabled' })
-    await runCommand(legacyOwner, {
-      type: 'enableSiiJournal',
-      profileId: legacyProfileId,
-      accepted: true,
-      noticeVersion: siiNoticeVersion,
-      expectedConsentRevision: profile.siiConsentRevision!,
-    })
-    expect(await getWorkspace(legacyOwner, view)).toMatchObject({ journal: [], siiObservations: [] })
+    expect((await getWorkspace(legacyOwner, view)).profiles[0]).toMatchObject({ healthJournal: 'enabled' })
     expect((await getWorkspace(legacyOwner, { ...view, healthJournal: true })).journal).toEqual([
       expect.objectContaining({ id: legacyJournalId, weight: '64.125', sleep: 0 }),
     ])
-    const { journal, healthConsents, shopping } = await exportAccountData(legacyOwner)
-    expect({ journal, healthConsents, shopping }).toEqual({
-      journal: before.journal,
-      healthConsents: before.healthConsents,
-      shopping: before.shopping,
-    })
   })
 
-  it('SII : refuse une activation préparée avant le retrait et permet une nouvelle acceptation', async () => {
-    const { owner, first: profileId } = await household('sii-replay-enable')
-    const settings = async () => (await view(owner)).profiles.find(({ id }) => id === profileId)!
-    const accept = ({ siiConsentRevision }: Awaited<ReturnType<typeof settings>>) =>
-      ({
-        type: 'enableSiiJournal',
-        profileId,
-        noticeVersion: siiNoticeVersion,
-        accepted: true,
-        expectedConsentRevision: siiConsentRevision!,
-      }) as const
-    const firstActivation = accept(await settings())
-    const delayedActivation = accept(await settings())
-    expect(delayedActivation).toEqual(firstActivation)
-    await runCommand(owner, firstActivation)
-    const active = await settings()
-    await runCommand(owner, { type: 'withdrawSiiJournal', profileId, consentId: active.siiConsentId! })
-    const withdrawn = await settings()
-    expect(withdrawn).toMatchObject({ siiJournal: 'disabled', siiConsentId: null })
-    expect(withdrawn.siiConsentRevision).not.toBe(delayedActivation.expectedConsentRevision)
-
-    const beforeReplay = (await exportAccountData(owner)).siiConsents
-    expect(beforeReplay).toEqual([expect.objectContaining({ revoked_at: expect.any(String) })])
-    await expect(runCommand(owner, delayedActivation)).rejects.toThrow('L’accord SII a changé')
-    expect(await settings()).toEqual(withdrawn)
-    expect((await exportAccountData(owner)).siiConsents).toEqual(beforeReplay)
-
-    await runCommand(owner, accept(withdrawn))
-    expect(await settings()).toMatchObject({ siiJournal: 'enabled' })
-    const consents = (await exportAccountData(owner)).siiConsents
-    expect(consents).toHaveLength(2)
-    expect(consents.filter(({ revoked_at }) => revoked_at === null)).toEqual([
-      expect.objectContaining({ id: (await settings()).siiConsentId, revoked_at: null }),
+  it('Les anciennes observations restent en SQL, sans réapparaître dans le carnet ni les exports', async () => {
+    const { owner, profileId, consentId, observationId, date: recordedOn, observedAt } = legacyCet
+    const workspace = await getWorkspace(owner, { date: recordedOn, profileId })
+    expect(workspace.profiles[0]?.id).toBe(profileId)
+    expect(workspace).not.toHaveProperty('siiObservations')
+    expect(workspace.profiles[0]).not.toHaveProperty('siiJournal')
+    const backup = await exportAccountData(owner)
+    expect(backup).not.toHaveProperty('siiObservations')
+    expect(backup).not.toHaveProperty('siiConsents')
+    const { rows } = await admin.query(
+      `SELECT id,consent_id,date::text,observed_at,pain FROM public.cadence_sii_observations WHERE owner_id=$1`,
+      [owner],
+    )
+    expect(rows).toEqual([
+      {
+        id: observationId,
+        consent_id: consentId,
+        date: recordedOn,
+        observed_at: new Date(observedAt),
+        pain: 1,
+      },
     ])
-  })
-
-  it('SII : accord indépendant, jours/heures, zéros, profils tiers, retrait atomique et réactivation', async () => {
-    const h = await household('sii', true)
-    const outsider = await household('sii-outsider')
-    const profileId = h.first
-    const read = (owner = h.owner, id = profileId, on = date) =>
-      getWorkspace(owner, { date: on, profileId: id, siiJournal: true })
-    const settings = async () => (await read()).profiles.find(({ id }) => id === profileId)!
-    const enable = {
-      type: 'enableSiiJournal',
-      profileId,
-      noticeVersion: siiNoticeVersion,
-      accepted: true,
-      expectedConsentRevision: (await settings()).siiConsentRevision!,
-    } as const
-    const record = (
-      consentId: string,
-      entry: Partial<Extract<Command, { type: 'recordSiiObservation' }>['entry']> = {},
-    ): Command => ({
-      type: 'recordSiiObservation',
-      consentId,
-      entry: { profileId, date, time: '09:15', pain: 0, ...entry },
-    })
-    const previousConsent = randomUUID()
-    const staleConsent = 'L’accord SII a changé ou a été retiré.'
-    await expect(runCommand(h.owner, record(previousConsent))).rejects.toThrow(staleConsent)
-    await expect(runCommand(h.owner, { ...enable, profileId: h.other })).rejects.toThrow(
-      'votre propre profil',
-    )
-    await expect(runCommand(outsider.owner, enable)).rejects.toThrow(unavailable)
-    await runCommand(h.owner, enable)
-    const deviceA = await settings()
-    await expect(runCommand(h.owner, enable)).rejects.toThrow(staleConsent)
-    const deviceB = await settings()
-    const consentA = deviceA.siiConsentId!
-    expect(deviceB).toMatchObject({
-      healthJournal: 'disabled',
-      siiJournal: 'enabled',
-      siiConsentId: consentA,
-    })
-    expect(consentA).toEqual(expect.any(String))
-    const withdraw = { type: 'withdrawSiiJournal', profileId, consentId: consentA } as const
-    const save = (entry?: Parameters<typeof record>[1]) => runCommand(h.owner, record(consentA, entry))
-    await expect(save({ profileId: h.other })).rejects.toThrow('votre propre profil')
-    await expect(runCommand(h.owner, { ...withdraw, profileId: h.other })).rejects.toThrow(
-      'votre propre profil',
-    )
-    await expect(runCommand(outsider.owner, withdraw)).rejects.toThrow(unavailable)
-    await expect(runCommand(outsider.owner, record(consentA))).rejects.toThrow(unavailable)
-    await expect(save({ date: tomorrow, time: '02:30' })).rejects.toThrow('Cette heure n’existe pas')
-    const autumn = '2026-10-25'
-    await expect(save({ date: autumn, time: '02:30' })).rejects.toThrow('Cette heure existe deux fois')
-    expect((await read(h.owner, profileId, autumn)).siiObservations).toEqual([])
-    await expect(save({ date: '0001-01-01', time: '00:00' })).rejects.toThrow('hors période prise en charge')
-    await save({ time: '19:50', bloating: 10, urgency: false, incomplete: true, bristol: 7 })
-    await save({ bristol: 1, context: 'Contexte fictif', note: 'Observation fictive' })
-    await save({ date: tomorrow, time: '04:50' })
-    const entries = (await read()).siiObservations
-    expect(entries).toEqual([
-      expect.objectContaining({
-        pain: 0,
-        bristol: 1,
-        timezone,
-        observedAt: '2026-03-28T08:15:00+00:00',
-        createdAt: expect.any(String),
-      }),
-      expect.objectContaining({
-        pain: 0,
-        bloating: 10,
-        urgency: false,
-        incomplete: true,
-        bristol: 7,
-        observedAt: '2026-03-28T18:50:00+00:00',
-      }),
-    ])
-    expect(entries[0]).not.toHaveProperty('urgency')
-    expect((await read(h.owner, profileId, tomorrow)).siiObservations[0]?.observedAt).toBe(
-      '2026-03-29T02:50:00+00:00',
-    )
-    expect((await view(h.owner)).siiObservations).toEqual([])
-    const guestView = await read(h.owner, h.other)
-    expect(guestView.siiObservations).toEqual([])
-    expect(guestView.profiles.find(({ id }) => id === h.other)).toMatchObject({
-      siiConsentId: null,
-      siiConsentRevision: null,
-    })
-    const outsiderView = await read(outsider.owner)
-    expect(outsiderView.siiObservations).toEqual([])
-    expect(outsiderView.profiles.some(({ siiConsentId }) => siiConsentId === consentA)).toBe(false)
-    const before = await exportAccountData(h.owner)
-    expect(before.siiConsents).toHaveLength(1)
-    expect(before.siiObservations).toHaveLength(3)
-    expect((await exportAccountData(outsider.owner)).siiObservations).toEqual([])
-
-    const job = randomUUID()
-    await admin.query(
-      `INSERT INTO public.cadence_export_jobs (id,owner_id,scope,options)
-      VALUES ($1,$2,'account','{"scope":"account","separator":","}')`,
-      [job, h.owner],
-    )
-    await admin.query(`CREATE FUNCTION public.synthetic_abort_sii_withdrawal() RETURNS trigger LANGUAGE plpgsql
-      AS $$ BEGIN RAISE EXCEPTION 'synthetic rollback'; END $$;
-      CREATE TRIGGER synthetic_abort_sii_withdrawal AFTER UPDATE ON public.cadence_export_jobs
-      FOR EACH ROW EXECUTE FUNCTION public.synthetic_abort_sii_withdrawal()`)
-    try {
-      await expect(runCommand(h.owner, withdraw)).rejects.toThrow('Opération indisponible')
-      expect((await read()).siiObservations).toEqual(entries)
-      expect((await listExports(h.owner)).map(({ id }) => id)).toContain(job)
-    } finally {
-      await admin.query(`DROP TRIGGER synthetic_abort_sii_withdrawal ON public.cadence_export_jobs;
-        DROP FUNCTION public.synthetic_abort_sii_withdrawal()`)
-    }
-    await runCommand(h.owner, { type: 'archiveProfile', profileId, archived: true })
-    await expect(save()).rejects.toThrow('Ce profil est archivé.')
-    await runCommand(h.owner, withdraw)
-    expect(await listExports(h.owner)).toEqual([])
-    const after = await exportAccountData(h.owner)
-    expect(after.siiObservations).toEqual([])
-    expect(after.siiConsents).toEqual([{ ...before.siiConsents[0], revoked_at: expect.any(String) }])
-    expect(Date.parse(String(after.siiConsents[0]?.revoked_at))).toBeGreaterThanOrEqual(
-      Date.parse(String(after.siiConsents[0]?.accepted_at)),
-    )
-    await runCommand(h.owner, { type: 'archiveProfile', profileId, archived: false })
-    await expect(save()).rejects.toThrow(staleConsent)
-    await expect(runCommand(h.owner, withdraw)).rejects.toThrow(staleConsent)
-    await runCommand(h.owner, { ...enable, expectedConsentRevision: (await settings()).siiConsentRevision! })
-    const renewed = await read()
-    const consentB = renewed.profiles.find(({ id }) => id === profileId)!.siiConsentId!
-    expect(consentB).toEqual(expect.any(String))
-    expect(consentB).not.toBe(consentA)
-    expect(renewed.siiObservations).toEqual([])
-    await runCommand(h.owner, record(consentB, { pain: 4 }))
-    const currentJob = randomUUID()
-    await admin.query(
-      `INSERT INTO public.cadence_export_jobs (id,owner_id,scope,options)
-      VALUES ($1,$2,'account','{"scope":"account","separator":","}')`,
-      [currentJob, h.owner],
-    )
-    const current = await exportAccountData(h.owner)
-    expect(current.siiConsents).toHaveLength(2)
-    expect(current.siiObservations).toEqual([expect.objectContaining({ consent_id: consentB, pain: 4 })])
-
-    // Les deux commandes du second appareil ont été préparées avec A. Elles doivent
-    // attendre le verrou du foyer avant de vérifier l’accord, puis laisser B intact.
-    await admin.query('BEGIN')
-    await admin.query('SELECT 1 FROM public.cadence_households WHERE owner_id=$1 FOR UPDATE', [h.owner])
-    const replays = Promise.allSettled([
-      runCommand(h.owner, record(deviceB.siiConsentId!)),
-      runCommand(h.owner, { ...withdraw, consentId: deviceB.siiConsentId! }),
-    ])
-    let waiting = 0
-    try {
-      const deadline = performance.now() + 2_000
-      while (performance.now() < deadline) {
-        await admin.query('SELECT pg_stat_clear_snapshot()')
-        const { rows } = await admin.query<{ n: number }>(
-          `SELECT count(*)::int AS n FROM pg_stat_activity
-          WHERE datname=current_database() AND application_name=$1 AND wait_event_type='Lock'`,
-          [pg.login],
-        )
-        waiting = rows[0]!.n
-        if (waiting === 2) break
-        await pause(10)
-      }
-    } finally {
-      await admin.query('ROLLBACK')
-      await replays
-    }
-    expect(waiting).toBe(2)
-    for (const result of await replays)
-      expect(result).toMatchObject({
-        status: 'rejected',
-        reason: { message: expect.stringContaining(staleConsent) },
-      })
-    expect(await exportAccountData(h.owner)).toMatchObject({
-      siiConsents: current.siiConsents,
-      siiObservations: current.siiObservations,
-    })
-    expect((await listExports(h.owner)).map(({ id }) => id)).toEqual([currentJob])
-    await removeProfile(h.owner, profileId, 'Profil A')
-    expect(await exportAccountData(h.owner)).toMatchObject({ siiConsents: [], siiObservations: [] })
-  })
-
-  it('SII : résout un ancien profil CET pour l’été et le DST sans déplacer son historique', async () => {
-    const { owner, profileId, consentId, observationId, date, observedAt } = legacyCet
-    const read = (on = date) => getWorkspace(owner, { date: on, profileId, siiJournal: true })
-    const save = (on: string, time: string) =>
-      runCommand(owner, {
-        type: 'recordSiiObservation',
-        consentId,
-        entry: { profileId, date: on, time, pain: 0 },
-      })
-    const historic = { id: observationId, date, timezone: 'CET', observedAt, localTime: '23:30' }
-    expect(await read()).toMatchObject({
-      profiles: [expect.objectContaining({ timezone: 'CET' })],
-      siiTimezone: 'Europe/Brussels',
-      siiObservations: [historic],
-    })
-    const db = await pool.connect()
-    try {
-      await expect(
-        asScope(db, owner, () =>
-          db.query(
-            `INSERT INTO public.cadence_sii_observations (owner_id,profile_id,id,consent_id,date,observed_at,timezone,pain)
-            VALUES ($1,$2,$3,$4,$5,'2026-07-01 11:00:00+00','CET',0)`,
-            [owner, profileId, randomUUID(), consentId, date],
-          ),
-        ),
-      ).rejects.toMatchObject({ code: '42501' })
-    } finally {
-      db.release()
-    }
-    await expect(save('2026-03-29', '02:30')).rejects.toThrow('Cette heure n’existe pas')
-    await expect(save('2026-10-25', '02:30')).rejects.toThrow('Cette heure existe deux fois')
-    await save(date, '12:00')
-    await save(date, '00:15')
-    const { siiObservations: entries } = await read()
-    expect(entries).toMatchObject([
-      { date, timezone: 'Europe/Brussels', observedAt: '2026-06-30T22:15:00+00:00', localTime: '00:15' },
-      { date, timezone: 'Europe/Brussels', observedAt: '2026-07-01T10:00:00+00:00', localTime: '12:00' },
-      historic,
-    ])
-    const noon = entries[1]!
-    const clock = new Intl.DateTimeFormat('fr-FR', { timeZone: noon.timezone, timeStyle: 'short' })
-    expect(clock.format(new Date(noon.observedAt))).toBe('12:00')
-    expect((await read('2026-07-02')).siiObservations).toEqual([])
-    expect((await exportAccountData(owner)).siiObservations).toContainEqual(
-      expect.objectContaining({ id: observationId, date, observed_at: observedAt, timezone: 'CET' }),
-    )
-  })
-
-  it.each([
-    ['Europe/Paris', 'Europe/Paris', '2026-07-01T10:00:00+00:00'],
-    ['UTC', 'Etc/UTC', '2026-07-01T12:00:00+00:00'],
-    ['Japan', 'Japan', '2026-07-01T03:00:00+00:00'],
-    ['EST5EDT', null, undefined],
-  ])('SII : vérifie la résolution du fuseau de profil %s', async (timezone, resolved, observedAt) => {
-    const owner = `test-sii-zone-${randomUUID()}`
-    await runCommand(owner, { type: 'createProfile', name: 'Profil fictif', timezone, color })
-    const { id: profileId, siiConsentRevision } = (await view(owner)).profiles[0]!
-    await runCommand(owner, {
-      type: 'enableSiiJournal',
-      profileId,
-      noticeVersion: siiNoticeVersion,
-      accepted: true,
-      expectedConsentRevision: siiConsentRevision!,
-    })
-    const on = '2026-07-01'
-    const read = () => getWorkspace(owner, { date: on, profileId, siiJournal: true })
-    const settings = await read()
-    expect(settings.siiTimezone).toBe(resolved)
-    const write = runCommand(owner, {
-      type: 'recordSiiObservation',
-      consentId: settings.profiles[0]!.siiConsentId!,
-      entry: { profileId, date: on, time: '12:00', pain: 0 },
-    })
-    if (!resolved) {
-      await expect(write).rejects.toThrow(siiTimezoneUnavailable)
-      expect((await exportAccountData(owner)).siiObservations).toEqual([])
-    } else {
-      await write
-      expect((await read()).siiObservations).toMatchObject([
-        { timezone: resolved, observedAt, localTime: '12:00' },
-      ])
-    }
-  })
-
-  it('SII : distingue les heures normales des transitions de trente minutes', async () => {
-    const owner = `test-sii-lord-howe-${randomUUID()}`
-    await runCommand(owner, {
-      type: 'createProfile',
-      name: 'Profil fictif',
-      timezone: 'Australia/Lord_Howe',
-      color,
-    })
-    const { id: profileId, siiConsentRevision } = (await view(owner)).profiles[0]!
-    await runCommand(owner, {
-      type: 'enableSiiJournal',
-      profileId,
-      noticeVersion: siiNoticeVersion,
-      accepted: true,
-      expectedConsentRevision: siiConsentRevision!,
-    })
-    const consentId = (await view(owner)).profiles[0]!.siiConsentId!
-    const save = (date: string, time: string) =>
-      runCommand(owner, {
-        type: 'recordSiiObservation',
-        consentId,
-        entry: { profileId, date, time, pain: 0 },
-      })
-    await expect(save('2026-04-05', '01:45')).rejects.toThrow('Cette heure existe deux fois')
-    await expect(save('2026-10-04', '02:15')).rejects.toThrow('Cette heure n’existe pas')
-    await save('2026-04-05', '02:00')
-    await save('2026-10-04', '02:30')
-    expect((await exportAccountData(owner)).siiObservations).toEqual([
-      expect.objectContaining({ observed_at: '2026-04-04T15:30:00+00:00' }),
-      expect.objectContaining({ observed_at: '2026-10-03T15:30:00+00:00' }),
-    ])
-  })
-
-  it('SII : RLS forcée sous cadence_scope, écritures interdites sans profil propre et accord actif', async () => {
-    const h = await household('sii-rls', true)
-    const foreign = await household('sii-rls-other')
-    const { rows } = await admin.query(`SELECT relrowsecurity,relforcerowsecurity FROM pg_class WHERE oid IN
-      ('public.cadence_sii_consents'::regclass,'public.cadence_sii_observations'::regclass)`)
-    expect(rows).toEqual(Array(2).fill({ relrowsecurity: true, relforcerowsecurity: true }))
-    const db = await pool.connect()
-    const consent = randomUUID()
-    const record = (owner: string, profileId: string, proof: string = consent, pain: number | null = 0) =>
-      db.query(
-        `INSERT INTO public.cadence_sii_observations (owner_id,profile_id,id,consent_id,date,observed_at,timezone,pain)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
-        [owner, profileId, randomUUID(), proof, date, `${date}T08:15:00Z`, timezone, pain],
-      )
-    const addConsent = (owner: string, profileId: string) =>
-      db.query(
-        'INSERT INTO public.cadence_sii_consents (owner_id,profile_id,id,notice_version) VALUES ($1,$2,$3,$4)',
-        [owner, profileId, consent, siiNoticeVersion],
-      )
-    try {
-      await expect(asScope(db, h.owner, () => record(h.owner, h.first))).rejects.toMatchObject({
-        code: '23503',
-      })
-      await expect(asScope(db, h.owner, () => addConsent(h.owner, h.other))).rejects.toMatchObject({
-        code: '42501',
-      })
-      await expect(asScope(db, foreign.owner, () => addConsent(h.owner, h.first))).rejects.toMatchObject({
-        code: '42501',
-      })
-      await expect(asScope(db, null, () => addConsent(h.owner, h.first))).rejects.toMatchObject({
-        code: '42501',
-      })
-      await expect(
-        asScope(db, h.owner, async () => {
-          await addConsent(h.owner, h.first)
-          await record(h.owner, h.first, consent, null)
-        }),
-      ).rejects.toMatchObject({ code: '23514' })
-      await expect(
-        asScope(db, h.owner, async () => {
-          await addConsent(h.owner, h.first)
-          await record(h.owner, h.first, consent, 11)
-        }),
-      ).rejects.toMatchObject({ code: '23514' })
-      const profile = (await view(h.owner)).profiles.find(({ id }) => id === h.first)!
-      await runCommand(h.owner, {
-        type: 'enableSiiJournal',
-        profileId: h.first,
-        accepted: true,
-        noticeVersion: siiNoticeVersion,
-        expectedConsentRevision: profile.siiConsentRevision!,
-      })
-      const proof = (await view(h.owner)).profiles.find(({ id }) => id === h.first)!.siiConsentId!
-      await runCommand(h.owner, {
-        type: 'recordSiiObservation',
-        consentId: proof,
-        entry: { profileId: h.first, date, time: '09:15', pain: 0 },
-      })
-      await expect(asScope(db, h.owner, () => record(h.owner, h.other, proof))).rejects.toMatchObject({
-        code: '42501',
-      })
-      await expect(asScope(db, foreign.owner, () => record(h.owner, h.first, proof))).rejects.toMatchObject({
-        code: '42501',
-      })
-      for (const owner of [foreign.owner, null])
-        await asScope(db, owner, async () => {
-          expect((await db.query('SELECT id FROM public.cadence_sii_consents')).rows).toEqual([])
-          expect((await db.query('SELECT id FROM public.cadence_sii_observations')).rows).toEqual([])
-          expect(
-            (await db.query('UPDATE public.cadence_sii_consents SET revoked_at=now() RETURNING id')).rows,
-          ).toEqual([])
-          expect((await db.query('DELETE FROM public.cadence_sii_observations RETURNING id')).rows).toEqual(
-            [],
-          )
-        })
-      await asScope(db, h.owner, async () => {
-        await db.query('UPDATE public.cadence_sii_consents SET revoked_at=now() WHERE id=$1', [proof])
-        expect((await db.query('SELECT id FROM public.cadence_sii_observations')).rows).toEqual([])
-        await expect(record(h.owner, h.first, proof)).rejects.toMatchObject({ code: '23503' })
-      })
-    } finally {
-      db.release()
-    }
   })
 
   it('CIQUAL : catalogue facultatif, recherche bornée et copie privée stable après publication', async () => {
@@ -904,14 +533,12 @@ describe.skipIf(!pg.socket)('Domaine workspace sur PostgreSQL isolé', () => {
     const bMeal = await mealFor(b.owner, b.first)
     const unknown = randomUUID()
     const bView = await view(b.owner)
-    const { trainingDetails: ownDetails, ...withoutTrainingDetails } = bView
-    expect(ownDetails?.profileId).toBe(b.first)
     expect(bView.profiles.map(({ id }) => id)).toEqual([b.first])
     expect(bView.meals).toEqual([bMeal])
     expect(bView.foods.map(({ id }) => id)).toEqual([b.ingredient])
     for (const profileId of [a.first, unknown]) {
       expect(await getWorkspace(b.owner, { date, profileId, profileIds: [profileId] })).toEqual({
-        ...withoutTrainingDetails,
+        ...bView,
         meals: [],
         shopping: [],
         summary: null,
@@ -1270,6 +897,134 @@ describe.skipIf(!pg.socket)('Domaine workspace sur PostgreSQL isolé', () => {
     expect(saved.summary?.projected).toEqual(saved.summary?.actual)
   })
 
+  it('Modifier le consommé retire un aliment, recalcule et conserve les versions et l’autre profil', async () => {
+    const h = await household('simple-edit', true)
+    await runCommand(h.owner, {
+      type: 'food',
+      food: { ...food, name: 'Tofu fictif', values: { ...food.values, kcal: '200' } },
+    })
+    const second = (await view(h.owner)).foods.find(({ name }) => name === 'Tofu fictif')!
+    const remaining = h.lines('100')
+    const original = [...remaining, ...grams(second.id, '50')]
+    await confirm(h.owner, draftFor(h.portions.slice(1)), 'other')
+    const sibling = await mealFor(h.owner, h.other)
+    const draft = draftFor([{ profileId: h.first, lines: original }])
+    await runCommand(h.owner, { type: 'plan', draft, key: 'first', consumed: true })
+    const meal = await mealFor(h.owner, h.first)
+    const read = () => getWorkspace(h.owner, { date, profileId: h.first, profileIds: [h.first] })
+    expect((await read()).summary?.actual.values.kcal).toBe('200')
+
+    const edit = { type: 'actual', id: meal.id, version: meal.version, status: 'done' } as const
+    await runCommand(h.owner, { ...edit, lines: remaining })
+    const trimmed = await read()
+    expect(trimmed.meals).toMatchObject([
+      { id: meal.id, status: 'done', version: meal.version + 1, plan: original, actual: remaining },
+    ])
+    expect(trimmed.summary?.actual.values.kcal).toBe('100')
+    expect(await mealFor(h.owner, h.other)).toEqual(sibling)
+    await runCommand(h.owner, { type: 'deleteMeal', id: meal.id, version: meal.version + 1 })
+    expect((await read()).meals).toEqual([])
+    expect((await read()).summary?.actual.values.kcal).toBeUndefined()
+    expect(await mealFor(h.owner, h.other)).toEqual(sibling)
+    const history = (await exportAccountData(h.owner)).mealHistory.filter((r) => r.meal_id === meal.id)
+    expect(history).toMatchObject([
+      { version: 1, status: 'done', actual: original, deleted: false },
+      { version: 2, status: 'done', actual: remaining, deleted: false },
+      { version: 3, status: 'done', actual: remaining, deleted: true },
+    ])
+  })
+
+  it.each(['repas', 'reste'] as const)(
+    'Un %s explicitement planifié dans le futur ne peut pas être marqué consommé',
+    async (kind) => {
+      const h = await household('future-plan')
+      const future = '2099-01-02'
+      if (kind === 'repas') {
+        await confirm(h.owner, draftFor(h.portions.slice(0, 1), { date: future }))
+      } else {
+        await runCommand(h.owner, {
+          type: 'plan',
+          draft: draftFor(h.portions.slice(0, 1)),
+          key: 'source',
+          consumed: true,
+        })
+        const source = await mealFor(h.owner, h.first)
+        await runCommand(h.owner, {
+          type: 'declareLeftover',
+          id: source.id,
+          version: source.version,
+          parts: '2',
+        })
+        const [batch] = (await view(h.owner)).leftovers
+        await runCommand(h.owner, {
+          type: 'planLeftover',
+          batchId: batch!.id,
+          profileId: h.first,
+          date: future,
+          time: '12:00',
+          parts: '1',
+          key: 'future-rest',
+        })
+      }
+      const read = () => getWorkspace(h.owner, { date: future, profileId: h.first })
+      const before = await read()
+      expect(before.meals).toMatchObject([{ status: 'planned', actual: [] }])
+      const { id, version, plan } = before.meals[0]!
+      const command: Command =
+        kind === 'repas'
+          ? { type: 'actual', id, version, status: 'done', lines: plan }
+          : { type: 'consumeLeftover', id, version, parts: '1' }
+      await expect.soft(runCommand(h.owner, command)).rejects.toThrow('Un repas à venir')
+      const after = await read()
+      expect(after.meals).toEqual(before.meals)
+      expect(after.summary?.actual).toEqual(before.summary?.actual)
+      expect(after.leftovers).toEqual(before.leftovers)
+    },
+  )
+
+  it('Les anciens repas partiels et ignorés gardent leurs statuts, quantités et calculs', async () => {
+    const h = await household('legacy-meal-status')
+    for (const [status, time, actual] of [
+      ['partial', '12:00', h.lines('70')],
+      ['skipped', '19:00', []],
+    ] as const) {
+      const { groupId } = await confirm(h.owner, draftFor(h.portions.slice(0, 1), { time }), status)
+      await admin.query(
+        `UPDATE public.cadence_meals SET status=$3,version=version+1,actual=$4::jsonb WHERE owner_id=$1 AND group_id=$2`,
+        [h.owner, groupId, status, JSON.stringify(actual)],
+      )
+    }
+    const before = await getWorkspace(h.owner, { date, profileId: h.first })
+    expect(before.meals).toMatchObject([
+      { status: 'partial', plan: h.lines('100'), actual: h.lines('70'), version: 2 },
+      { status: 'skipped', plan: h.lines('100'), actual: [], version: 2 },
+    ])
+    expect(before.summary?.actual.values.kcal).toBe('70')
+    const [partial, skipped] = before.meals
+    await runCommand(h.owner, {
+      type: 'actual',
+      id: partial!.id,
+      version: 2,
+      status: 'done',
+      lines: partial!.actual,
+    })
+    await expect(
+      runCommand(h.owner, {
+        type: 'actual',
+        id: skipped!.id,
+        version: 2,
+        status: 'done',
+        lines: skipped!.plan,
+      }),
+    ).rejects.toThrow('historique')
+    expect((await view(h.owner)).meals).toEqual(before.meals)
+    await runCommand(h.owner, { type: 'close', date, profileId: h.first, closed: true })
+    expect((await getWorkspace(h.owner, { date, profileId: h.first })).meals).toEqual(before.meals)
+    expect((await exportProfileData(h.owner, h.first, date, date)).meals.map(({ status }) => status)).toEqual(
+      ['partial', 'skipped'],
+    )
+  })
+
   it('T05 : deux confirmations réellement concurrentes d’une copie retournent le même lot', async () => {
     const h = await household('retry', true)
     await confirm(h.owner, draftFor(h.portions.slice(0, 1)), 'source')
@@ -1330,7 +1085,7 @@ describe.skipIf(!pg.socket)('Domaine workspace sur PostgreSQL isolé', () => {
       type: 'actual',
       id: source.id,
       version: source.version,
-      status: 'partial',
+      status: 'done',
       lines: h.lines('70'),
     })
     const changed = await mealFor(h.owner, h.first)
@@ -1361,7 +1116,7 @@ describe.skipIf(!pg.socket)('Domaine workspace sur PostgreSQL isolé', () => {
       restrictions: [],
     })
     const close = (day: string, closed = true) =>
-      runCommand(h.owner, { type: 'close', date: day, profileId: h.first, closed, skipOpen: false })
+      runCommand(h.owner, { type: 'close', date: day, profileId: h.first, closed })
     const record = async (day: string, quantity: string) => {
       await confirm(h.owner, draftFor(h.portions.slice(0, 1), { date: day }), day)
       const meal = (await getWorkspace(h.owner, { date: day })).meals.find((m) => m.profileId === h.first)!
@@ -1369,7 +1124,7 @@ describe.skipIf(!pg.socket)('Domaine workspace sur PostgreSQL isolé', () => {
         type: 'actual',
         id: meal.id,
         version: meal.version,
-        status: 'partial',
+        status: 'done',
         lines: h.lines(quantity),
       })
       await close(day)
@@ -1565,16 +1320,10 @@ describe.skipIf(!pg.socket)('Domaine workspace sur PostgreSQL isolé', () => {
       type: 'actual',
       id: a.id,
       version: a.version,
-      status: 'partial',
+      status: 'done',
       lines: h.lines('70'),
     })
-    await runCommand(h.owner, {
-      type: 'actual',
-      id: lunch.id,
-      version: lunch.version,
-      status: 'skipped',
-      lines: [],
-    })
+    await runCommand(h.owner, { type: 'deleteMeal', id: lunch.id, version: lunch.version })
     expect(await mealFor(h.owner, h.other)).toEqual(b)
     expect((await view(h.owner)).shopping).toEqual([
       expect.objectContaining({ key: h.ingredient, quantity: '150' }),
@@ -1599,13 +1348,9 @@ describe.skipIf(!pg.socket)('Domaine workspace sur PostgreSQL isolé', () => {
       projected: { values: { kcal: '120' } },
     })
     const meals = (await view(h.owner)).meals
-    expect(meals.find((m) => m.id === lunch.id)).toMatchObject({
-      status: 'skipped',
-      plan: h.lines('30'),
-      actual: [],
-    })
+    expect(meals.find((m) => m.id === lunch.id)).toBeUndefined()
     expect(meals.find((m) => m.id === a.id)).toMatchObject({
-      status: 'partial',
+      status: 'done',
       plan: h.lines('100'),
       actual: h.lines('70'),
     })
@@ -1616,16 +1361,14 @@ describe.skipIf(!pg.socket)('Domaine workspace sur PostgreSQL isolé', () => {
     })
     expect((await view(h.owner)).shopping).toEqual([])
     expect((await getWorkspace(h.owner, { date, original: true })).shopping).toEqual([
-      expect.objectContaining({ key: h.ingredient, quantity: '280' }),
+      expect.objectContaining({ key: h.ingredient, quantity: '250' }),
     ])
     const consumed = meals.find((m) => m.id === a.id)!
     const sibling = meals.find((m) => m.id === b.id)!
     await runCommand(h.owner, { type: 'deleteMeal', id: consumed.id, version: consumed.version })
-    expect((await view(h.owner)).meals).toEqual(
-      [lunch.id, sibling.id].map((id) => meals.find((m) => m.id === id)),
-    )
+    expect((await view(h.owner)).meals).toEqual([sibling])
     expect((await getWorkspace(h.owner, { date, original: true })).shopping).toEqual([
-      expect.objectContaining({ key: h.ingredient, quantity: '180' }),
+      expect.objectContaining({ key: h.ingredient, quantity: '150' }),
     ])
   })
 
@@ -1646,7 +1389,7 @@ describe.skipIf(!pg.socket)('Domaine workspace sur PostgreSQL isolé', () => {
         type: 'actual',
         id: source.id,
         version,
-        status: 'partial',
+        status: 'done',
         lines: recipeParts(quantity),
       })
     const declare = {
@@ -1758,7 +1501,7 @@ describe.skipIf(!pg.socket)('Domaine workspace sur PostgreSQL isolé', () => {
     ])
   })
 
-  it('Restes : libération exacte du non-consommé (partiel, retrait, annulation, clôture, suppression de profil)', async () => {
+  it('Restes : consommation intégrale et libération exacte du stock réservé', async () => {
     const h = await household('leftover-release', true)
     await confirm(h.owner, draftFor([{ profileId: h.first, lines: h.lines('100') }]))
     const source = await mealFor(h.owner, h.first)
@@ -1794,11 +1537,11 @@ describe.skipIf(!pg.socket)('Domaine workspace sur PostgreSQL isolé', () => {
       'Stock insuffisant',
     )
     expect(await available()).toBe('1.000000001')
-    const reserve = async (key: string, time: string = spec.time) => {
-      const { groupId } = await runCommand(h.owner, { ...spec, time, key })
+    const reserve = async (key: string, time: string = spec.time, parts = '0.4') => {
+      const { groupId } = await runCommand(h.owner, { ...spec, time, parts, key })
       return (await next()).meals.find((meal) => meal.groupId === groupId)!
     }
-    const used = await reserve('partial')
+    const used = await reserve('consume', spec.time, '0.6')
     const ref = { id: used.id, version: used.version }
     await expect(runCommand(h.owner, { type: 'reschedule', ...ref, date, time: '12:00' })).rejects.toThrow(
       'date à partir de la préparation',
@@ -1808,47 +1551,41 @@ describe.skipIf(!pg.socket)('Domaine workspace sur PostgreSQL isolé', () => {
     ).rejects.toThrow('en parts')
     await expect(
       runCommand(h.owner, { type: 'consumeLeftover', ...ref, parts: '0.600000001' }),
-    ).rejects.toThrow('dépasser')
+    ).rejects.toThrow('Enregistrez les parts réservées')
+    await expect(runCommand(h.owner, { type: 'consumeLeftover', ...ref, parts: '0.4' })).rejects.toThrow(
+      'Enregistrez les parts réservées',
+    )
     expect(await available()).toBe('0.400000001')
-    await runCommand(h.owner, { type: 'consumeLeftover', ...ref, parts: '0,4' })
+    await runCommand(h.owner, { type: 'consumeLeftover', ...ref, parts: '0.6' })
     expect((await next()).meals[0]).toMatchObject({
-      status: 'partial',
+      status: 'done',
       plan: h.lines('60'),
-      actual: h.lines('40'),
+      actual: h.lines('60'),
     })
-    expect(await available()).toBe('0.600000001')
     await expect(
-      runCommand(h.owner, { type: 'consumeLeftover', ...ref, version: 2, parts: '0' }),
+      runCommand(h.owner, { type: 'consumeLeftover', ...ref, version: 2, parts: '0.6' }),
     ).rejects.toThrow('déjà été traité')
     await runCommand(h.owner, { type: 'deleteMeal', ...ref, version: 2 })
-    expect(await available()).toBe('0.600000001')
+    expect(await available()).toBe('0.400000001')
     const undone = await reserve('undo')
     expect(await available()).toBe('0.000000001')
     await runCommand(h.owner, { type: 'undo', groupId: undone.groupId })
-    expect(await available()).toBe('0.600000001')
-    const deleted = await reserve('delete')
-    await runCommand(h.owner, { type: 'deleteMeal', id: deleted.id, version: deleted.version })
-    expect(await available()).toBe('0.600000001')
-    const closedMeal = await reserve('close')
-    const close = { type: 'close', profileId: h.other, date: tomorrow, closed: true, skipOpen: true } as const
+    expect(await available()).toBe('0.400000001')
+    const reserved = await reserve('close')
+    const close = { type: 'close', profileId: h.other, date: tomorrow, closed: true } as const
+    await expect(runCommand(h.owner, close)).rejects.toThrow('repas encore prévus')
+    expect((await next()).meals.find((meal) => meal.id === reserved.id)).toEqual(reserved)
+    expect(await available()).toBe('0.000000001')
+    await runCommand(h.owner, { type: 'deleteMeal', id: reserved.id, version: reserved.version })
+    expect(await available()).toBe('0.400000001')
     await runCommand(h.owner, close)
-    expect((await next()).meals.find((meal) => meal.id === closedMeal.id)?.status).toBe('skipped')
-    expect(await available()).toBe('0.600000001')
     await expect(runCommand(h.owner, { ...spec, key: 'closed' })).rejects.toThrow(closed)
     await runCommand(h.owner, { ...close, closed: false })
-    const ignored = await reserve('ignore', '12:30')
-    await runCommand(h.owner, {
-      type: 'consumeLeftover',
-      id: ignored.id,
-      version: ignored.version,
-      parts: '0',
-    })
-    expect(await available()).toBe('0.600000001')
     await reserve('profil', '13:00')
     await removeProfile(h.owner, h.other, 'Profil B')
-    expect(await available()).toBe('0.600000001')
+    expect(await available()).toBe('0.400000001')
     await removeProfile(h.owner, h.first, 'Profil A')
-    expect((await next()).leftovers[0]).toMatchObject({ sourceMealId: null, availableParts: '0.600000001' })
+    expect((await next()).leftovers[0]).toMatchObject({ sourceMealId: null, availableParts: '0.400000001' })
   })
 
   it('Restes : restrictions, identité du foyer, RLS et contrainte SQL de stock non négatif', async () => {
@@ -1966,14 +1703,14 @@ describe.skipIf(!pg.socket)('Domaine workspace sur PostgreSQL isolé', () => {
       type: 'actual',
       id: meal.id,
       version: meal.version,
-      status: 'partial',
+      status: 'done',
       lines: h.lines('70'),
     })
-    await runCommand(h.owner, { type: 'close', date, profileId: h.first, closed: true, skipOpen: false })
+    await runCommand(h.owner, { type: 'close', date, profileId: h.first, closed: true })
     const before = await exportProfileData(h.owner, h.first, date, date)
     expect(before.meals).toEqual([
       expect.objectContaining({
-        status: 'partial',
+        status: 'done',
         plan: expect.objectContaining({ values: expect.objectContaining({ kcal: '100' }) }),
         actual: expect.objectContaining({ values: expect.objectContaining({ kcal: '70' }) }),
       }),
@@ -1993,7 +1730,7 @@ describe.skipIf(!pg.socket)('Domaine workspace sur PostgreSQL isolé', () => {
       expect.objectContaining({
         meal_id: meal.id,
         version: 2,
-        status: 'partial',
+        status: 'done',
         actual: h.lines('70'),
         deleted: false,
       }),
@@ -2283,7 +2020,7 @@ describe.skipIf(!pg.socket)('Domaine workspace sur PostgreSQL isolé', () => {
     const { id: _recipeId, ...recipeDetail } = recipe
     await expect(runCommand(h.owner, { type: 'recipe', recipe: recipeDetail })).rejects.toThrow(inactiveFood)
     await expect(runCommand(h.owner, { type: 'favorite', favorite })).rejects.toThrow(inactiveFood)
-    const record = { type: 'actual', id: planned.id, version: planned.version, status: 'partial' } as const
+    const record = { type: 'actual', id: planned.id, version: planned.version, status: 'done' } as const
     await expect(runCommand(h.owner, { ...record, lines: actual })).rejects.toThrow(inactiveFood)
     await runCommand(h.owner, { ...record, lines: h.lines('135') })
     expect((await mealFor(h.owner, h.other)).actual).toEqual(h.lines('135'))
@@ -2347,7 +2084,6 @@ describe.skipIf(!pg.socket)('Domaine workspace sur PostgreSQL isolé', () => {
       profileId: h.first,
       date: tomorrow,
       closed: true,
-      skipOpen: false,
     })
     const closedSummary = (await nextDay()).summary
     expect(closedSummary).toMatchObject({ closed: true, targets: manual.targets, score: 100 })
@@ -2396,6 +2132,13 @@ describe.skipIf(!pg.socket)('Domaine workspace sur PostgreSQL isolé', () => {
     expect(await settings()).toHaveLength(2)
     expect((await settings())[1]).toMatchObject({ targets, restrictions: ['sésame'], version: 2 })
     expect((await settings())[1]?.provenance).toEqual(provenance)
+    await admin.query(
+      `UPDATE public.cadence_profile_settings SET provenance=jsonb_set(provenance,'{modelSource}','"session"') WHERE owner_id=$1 AND version=2`,
+      [h.owner],
+    )
+    const { modelSource: _source, ...visible } = provenance
+    expect((await settings())[1]?.provenance).toEqual(visible)
+    expect((await view(h.owner)).profiles.find((p) => p.id === h.first)?.targetProvenance).toEqual(visible)
     expect((await exportAccountData(h.owner)).journal).toEqual([])
   })
 
@@ -2426,7 +2169,7 @@ describe.skipIf(!pg.socket)('Domaine workspace sur PostgreSQL isolé', () => {
     const revised = await previewTargets(h.owner, draft)
     expect(revised.weight.kg).toBe('66')
     await confirmTargets(h.owner, draft, revised.revision)
-    await runCommand(h.owner, { type: 'close', profileId, date, closed: true, skipOpen: false })
+    await runCommand(h.owner, { type: 'close', profileId, date, closed: true })
     const snapshot = (await view(h.owner)).summary
     expect(snapshot).toMatchObject({ closed: true, targets: revised.targets })
     const later = targetDraft(profileId, useJournal, tomorrow)
@@ -2506,430 +2249,29 @@ describe.skipIf(!pg.socket)('Domaine workspace sur PostgreSQL isolé', () => {
     await expect(previewTargets(h.owner, draft)).rejects.toThrow('archivé')
   })
 
-  it('Objectifs assistés : un modèle de séance choisi, ni application ni calories automatiques', async () => {
-    const h = await household('assisted-sport', true)
-    const { model: targetModel, ...base } = assistedInput
-    const entry = {
-      profileId: h.first,
-      date,
-      name: 'Footing fictif',
-      sport: 'Course',
-      time: '10:00',
-      minutes: 45,
-      status: 'planned',
-      targetModel: { ...targetModel, waterMl: '1500' },
-    } as const
-    await runCommand(h.owner, { type: 'training', entry: { ...entry, profileId: h.other } })
-    await runCommand(h.owner, { type: 'training', entry })
-    const data = await view(h.owner)
-    const sessionId = data.training.find((t) => t.profileId === h.first)!.id
-    const otherId = data.training.find((t) => t.profileId === h.other)!.id
-    expect(data.summary?.targets).toEqual({})
-    await expect(
-      previewTargets(h.owner, targetDraft(h.first, { ...base, sessionId: otherId })),
-    ).rejects.toThrow('modèle de séance')
-    await expect(
-      previewTargets(h.owner, targetDraft(h.first, { ...base, sessionId }, tomorrow)),
-    ).rejects.toThrow('modèle de séance')
-    const draft = targetDraft(h.first, { ...base, sessionId })
-    const preview = await previewTargets(h.owner, draft)
-    expect(preview.targets).toMatchObject({ kcal: { low: '2499.6' }, water: { low: '1500' } })
-    await runCommand(h.owner, { type: 'training', id: sessionId, entry: { ...entry, status: 'cancelled' } })
-    await expect(confirmTargets(h.owner, draft, preview.revision)).rejects.toThrow('modèle de séance')
-    expect((await view(h.owner)).summary?.targets).toEqual({})
-    await runCommand(h.owner, { type: 'training', entry: { ...entry, time: '12:00' } })
-    const freshId = (await view(h.owner)).training.find(
-      (t) => t.profileId === h.first && t.status === 'planned',
-    )!.id
-    const fresh = targetDraft(h.first, { ...base, sessionId: freshId })
-    const updated = await previewTargets(h.owner, fresh)
-    await confirmTargets(h.owner, fresh, updated.revision)
-    await runCommand(h.owner, {
-      type: 'training',
-      id: freshId,
-      entry: { ...entry, time: '12:00', status: 'cancelled' },
-    })
-    expect((await view(h.owner)).summary?.targets).toEqual(updated.targets)
-    expect((await exportAccountData(h.owner)).profileSettings[0]?.provenance).toMatchObject({
-      modelSource: 'session',
-    })
-  })
-
-  it('T15 annulation : aucun réglage, bilan ou historique clôturé ne change en PostgreSQL', async () => {
-    const h = await household('t15', true)
-    const earlier = {
-      profileId: h.first,
-      date,
-      time: '10:00',
-      name: 'Course fictive',
-      sport: 'Course',
-      minutes: 45,
-      status: 'planned',
-      targetModel: { waterMl: '1200' },
-    } as const
-    const later = { ...earlier, date: tomorrow }
-    await runCommand(h.owner, {
-      type: 'targets',
-      profileId: h.first,
-      date,
-      targets: { kcal: { low: '1800' } },
-      restrictions: [],
-    })
-    await confirm(h.owner, draftFor(h.portions))
-    const meal = await mealFor(h.owner, h.first)
-    await runCommand(h.owner, {
-      type: 'actual',
-      id: meal.id,
-      version: meal.version,
-      status: 'done',
-      lines: h.lines('110'),
-    })
-    await runCommand(h.owner, { type: 'training', entry: earlier })
-    await runCommand(h.owner, { type: 'training', entry: later })
-    await runCommand(h.owner, { type: 'close', profileId: h.first, date, closed: true, skipOpen: false })
-    const readDay = (day: string) => getWorkspace(h.owner, { date: day, profileId: h.first })
-    const past = await readDay(date)
-    const current = await readDay(tomorrow)
-    const ownSession = current.training[0]!
-    const priorData = await exportAccountData(h.owner)
-    await runCommand(h.owner, {
-      type: 'training',
-      id: ownSession.id,
-      expectedVersion: ownSession.version,
-      entry: { ...later, status: 'cancelled' },
-    })
-    const after = await readDay(tomorrow)
-    expect(after.training[0]).toMatchObject({ status: 'cancelled', minutes: 45, version: 2 })
-    expect(after.summary).toEqual(current.summary)
-    expect(after.summary?.targets.kcal).toEqual({ low: '1800' })
-    await expect(
-      runCommand(h.owner, {
-        type: 'training',
-        id: past.training[0]!.id,
-        entry: { ...earlier, status: 'cancelled' },
-      }),
-    ).rejects.toThrow(closed)
-    const nextData = await exportAccountData(h.owner)
-    expect(nextData.profileSettings).toEqual(priorData.profileSettings)
-    expect(nextData.dayHistory).toEqual(priorData.dayHistory)
-    expect(nextData.mealHistory).toEqual(priorData.mealHistory)
-    expect(nextData.trainingHistory.filter((r) => r.training_id === past.training[0]!.id)).toEqual(
-      priorData.trainingHistory.filter((r) => r.training_id === past.training[0]!.id),
-    )
-    expect((await readDay(date)).summary).toEqual(past.summary)
-  })
-
-  it('Séances : prévu/réalisé versionnés, note réservée au profil propre et effaçable à tout moment', async () => {
-    const h = await household('sport-history', true)
-    const planned: Omit<Training, 'id'> = {
-      profileId: h.first,
-      date,
-      time: '10:00',
-      name: 'Sortie fictive',
-      sport: 'Course',
-      minutes: 40,
-      status: 'planned',
-      sessionType: 'Fractionné',
-      distanceKm: '5,6',
-      elevationM: 0,
-      intensity: 'high',
-      sets: 3,
-      reps: 6,
-      recoverySeconds: 30,
-    }
-    await runCommand(h.owner, { type: 'training', entry: planned })
-    const read = () => getWorkspace(h.owner, { date, profileId: h.first })
-    const { id } = (await read()).training[0]!
-    const actual = {
-      ...planned,
-      status: 'adapted',
-      actualMinutes: 46,
-      actualDistanceKm: '6.3',
-      actualElevationM: 16,
-      chronoSeconds: 2721,
-      effort: 7,
-      note: 'Ressenti fictif',
-    } as const
-    await expect(runCommand(h.owner, { type: 'training', id, entry: actual })).rejects.toThrow(
-      'Données invalides',
-    )
-    await expect(
-      runCommand(h.owner, { type: 'training', id, entry: actual, noteConsent: true }),
-    ).rejects.toThrow('Activez le journal')
-    await expect(
-      runCommand(h.owner, { type: 'training', entry: { ...actual, profileId: h.other }, noteConsent: true }),
-    ).rejects.toThrow('votre propre profil')
-    await expect(
-      runCommand(h.owner, { type: 'training', entry: { ...planned, chronoSeconds: 1 } }),
-    ).rejects.toThrow('Données invalides')
-    await runCommand(h.owner, {
-      type: 'enableHealthJournal',
-      profileId: h.first,
-      noticeVersion: healthNoticeVersion,
-    })
-    await runCommand(h.owner, { type: 'training', id, expectedVersion: 1, entry: actual, noteConsent: true })
-    await expect(
-      runCommand(h.owner, {
-        type: 'training',
-        id,
-        expectedVersion: 1,
-        entry: { ...planned, status: 'cancelled' },
-      }),
-    ).rejects.toThrow('La séance a changé')
-    const history = (await read()).trainingDetails!.history[id]!
-    expect(history).toMatchObject([
-      {
-        version: 2,
-        status: 'adapted',
-        distanceKm: '5.6',
-        minutes: 40,
-        actualMinutes: 46,
-        actualDistanceKm: '6.3',
-        actualElevationM: 16,
-        chronoSeconds: 2721,
-        effort: 7,
-        note: actual.note,
-      },
-      {
-        version: 1,
-        status: 'planned',
-        distanceKm: '5.6',
-        elevationM: 0,
-        intensity: 'high',
-        sessionType: 'Fractionné',
-        sets: 3,
-        reps: 6,
-        recoverySeconds: 30,
-      },
-    ])
-    expect(history[1]).not.toHaveProperty('actualMinutes')
-    expect((await view(h.owner)).training[0]).not.toHaveProperty('note')
-    const foreign = await household('foreign-training')
-    expect((await view(foreign.owner)).trainingDetails?.history).toEqual({})
-    await expect(runCommand(foreign.owner, { type: 'saveTrainingTemplate', id, version: 2 })).rejects.toThrow(
-      unavailable,
-    )
-    await runCommand(h.owner, {
-      type: 'training',
-      id,
-      expectedVersion: 2,
-      entry: { ...planned, minutes: 99, status: 'cancelled' },
-    })
-    expect((await read()).training[0]).toMatchObject({ status: 'cancelled', minutes: 40 })
-    expect((await read()).training[0]).not.toHaveProperty('actualMinutes')
-    const account = await exportAccountData(h.owner)
-    const zip = unzipSync(
-      await buildExport({ scope: 'account', options: { scope: 'account', separator: ',' }, data: account }),
-    )
-    expect(strFromU8(zip['training_history.csv']!)).toContain(actual.note)
-    const job = randomUUID()
-    await admin.query(
-      `INSERT INTO public.cadence_export_jobs (id,owner_id,scope,options)
-      VALUES ($1,$2,'account','{"scope":"account","separator":","}')`,
-      [job, h.owner],
-    )
-    expect((await listExports(h.owner)).some(({ id }) => id === job)).toBe(true)
-    await runCommand(h.owner, { type: 'withdrawHealthJournal', profileId: h.first })
-    expect((await listExports(h.owner)).some(({ id }) => id === job)).toBe(false)
-    expect((await readExport(h.owner, job)).status).toBe(404)
-    await runCommand(h.owner, {
-      type: 'enableHealthJournal',
-      profileId: h.first,
-      noticeVersion: healthNoticeVersion,
-    })
-    const restored = (await read()).trainingDetails!.history[id]!
-    expect(restored).toMatchObject([
-      { version: 3, status: 'cancelled', minutes: 40 },
-      { version: 2, status: 'adapted', actualMinutes: 46 },
-      { version: 1, status: 'planned', minutes: 40 },
-    ])
-    expect(restored.every((revision) => !Object.hasOwn(revision, 'note'))).toBe(true)
-    expect(JSON.stringify(await exportAccountData(h.owner))).not.toContain(actual.note)
-  })
-
-  it('Séances : répétition civile atomique, déplacement et modèle réservé au profil', async () => {
-    const h = await household('training-template', true)
-    const entry = {
-      profileId: h.first,
-      date,
-      time: '09:15',
-      name: 'Sortie à vélo',
-      sport: 'Vélo fictif',
-      minutes: 50,
-      distanceKm: '12',
-      status: 'planned',
-    } as const
-    const repeat = { count: 3, days: 1 }
-    await runCommand(h.owner, {
-      type: 'close',
-      profileId: h.first,
-      date: tomorrow,
-      closed: true,
-      skipOpen: false,
-    })
-    await expect(runCommand(h.owner, { type: 'training', entry, repeat })).rejects.toThrow(closed)
-    const read = () => getWorkspace(h.owner, { date, to: '2026-03-31', profileId: h.first })
-    expect((await read()).training).toEqual([])
-    await runCommand(h.owner, {
-      type: 'close',
-      profileId: h.first,
-      date: tomorrow,
-      closed: false,
-      skipOpen: false,
-    })
-    const expected = [date, tomorrow, '2026-03-30']
-    expect((await runCommand(h.owner, { type: 'training', entry, repeat })).dates).toEqual(expected)
-    const created = (await read()).training
-    expect(created.map((t) => `${t.date} ${t.time}`)).toEqual(expected.map((day) => `${day} 09:15`))
-    const { id, version } = created[0]!
-    await runCommand(h.owner, {
-      type: 'training',
-      id,
-      expectedVersion: version,
-      entry: { ...entry, date: tomorrow, time: '14:00' },
-    })
-    expect((await read()).training.filter((t) => t.date === tomorrow).map(({ time }) => time)).toEqual([
-      '09:15',
-      '14:00',
-    ])
-    await runCommand(h.owner, { type: 'saveTrainingTemplate', id, version: version + 1 })
-    const [template] = (await read()).trainingDetails!.templates
-    expect(template).toMatchObject({
-      profileId: h.first,
-      time: '14:00',
-      distanceKm: '12',
-      name: entry.name,
-      minutes: 50,
-    })
-    expect(template).not.toHaveProperty('status')
-    expect(template).not.toHaveProperty('date')
-    expect((await getWorkspace(h.owner, { date, profileId: h.other })).trainingDetails?.templates).toEqual([])
-    await expect(
-      runCommand(h.owner, { type: 'deleteTrainingTemplate', profileId: h.other, id: template!.id }),
-    ).rejects.toThrow(unavailable)
-    await runCommand(h.owner, { type: 'deleteTrainingTemplate', profileId: h.first, id: template!.id })
-    expect((await read()).trainingDetails!.templates).toEqual([])
-    await expect(
-      runCommand(h.owner, { type: 'training', entry: { ...entry, date: '9999-12-31' }, repeat }),
-    ).rejects.toThrow('Période invalide')
-  })
-
-  it('Séances : repas du même profil, collation compatible et portion favorite seulement sur confirmation', async () => {
-    const h = await household('training-snack', true)
-    const your = h.portions.slice(0, 1)
-    await confirm(
-      h.owner,
-      draftFor(your, { date: '2026-03-27', time: '23:00', name: 'Repas veille fictif' }),
-      'previous',
-    )
-    await confirm(h.owner, draftFor(your, { time: '05:00', name: 'Petit-déjeuner fictif' }), 'next')
-    await confirm(
-      h.owner,
-      draftFor(h.portions.slice(1), { time: '01:00', name: 'Repas autre profil' }),
-      'other',
-    )
-    await runCommand(h.owner, {
-      type: 'food',
-      food: { ...food, name: 'Produit fictif inconnu', allergens: null },
-    })
-    const unknown = (await view(h.owner)).foods.find(({ name }) => name === 'Produit fictif inconnu')!
-    await runCommand(h.owner, {
-      type: 'favorite',
-      favorite: { name: 'Favori inconnu', lines: grams(unknown.id, '50'), presets: {} },
-    })
-    await runCommand(h.owner, {
-      type: 'favorite',
-      favorite: { name: 'Collation fictive', lines: h.lines('50'), presets: { [h.first]: h.lines('75') } },
-    })
-    await runCommand(h.owner, {
-      type: 'training',
-      entry: {
-        profileId: h.first,
-        date,
-        time: '01:00',
-        name: 'Sortie nocturne fictive',
-        sport: 'Vélo',
-        minutes: 30,
-        status: 'planned',
-      },
-    })
-    const read = () => getWorkspace(h.owner, { date, profileId: h.first })
-    const session = (await read()).training[0]!
-    const context = async () => (await read()).trainingDetails!.context[session.id]!
-    expect(await context()).toMatchObject({
-      previous: { date: '2026-03-27', time: '23:00' },
-      next: { time: '05:00' },
-    })
-    expect((await context()).snack).toBeUndefined()
-    await runCommand(h.owner, { type: 'trainingGap', profileId: h.first, minutes: 361 })
-    expect((await context()).snack).toBeUndefined()
-    await runCommand(h.owner, { type: 'trainingGap', profileId: h.first, minutes: 210 })
-    const { snack } = await context()
-    expect(snack).toMatchObject({ name: 'Collation fictive', date, time: '03:15', lines: h.lines('75') })
-    expect((await read()).meals).toHaveLength(2)
-    const command = {
-      type: 'confirmTrainingSnack',
-      id: session.id,
-      version: session.version,
-      revision: snack!.revision,
-      key: 'sport-snack',
-    } as const
-    const restrict = (restrictions: string[]) =>
-      runCommand(h.owner, { type: 'targets', profileId: h.first, date, targets: {}, restrictions })
-    await restrict(['restriction inconnue'])
-    await expect(runCommand(h.owner, command)).rejects.toThrow('La collation proposée a changé')
-    expect((await read()).meals).toHaveLength(2)
-    await restrict([])
-    await runCommand(h.owner, command)
-    expect((await read()).meals.find((meal) => meal.name === 'Collation fictive')).toMatchObject({
-      profileId: h.first,
-      plan: h.lines('75'),
-      actual: [],
-      status: 'planned',
-      time: '03:15',
-    })
-    await expect(runCommand(h.owner, command)).rejects.toThrow('La collation proposée a changé')
-    expect((await read()).meals).toHaveLength(3)
-  })
-
-  it('Calendrier : plages lundi–dimanche et mois civil, filtres foyer par profil et type', async () => {
+  it('Calendrier : plages lundi–dimanche et mois civil, filtre foyer par profil', async () => {
     const h = await household('calendar-view', true)
     const monday = '2026-03-23'
     await confirm(h.owner, draftFor(h.portions, { date: monday }), 'monday')
     await confirm(h.owner, draftFor(h.portions, { date: '2026-03-30' }), 'next-monday')
-    await runCommand(h.owner, {
-      type: 'training',
-      entry: {
-        profileId: h.other,
-        date: tomorrow,
-        time: '09:30',
-        name: 'Course fictive',
-        sport: 'Course',
-        minutes: 45,
-        status: 'planned',
-      },
-    })
+    await confirm(h.owner, draftFor(h.portions.slice(1), { date: tomorrow }), 'sunday')
     const day = await getWorkspace(h.owner, { date: tomorrow, calendarMode: 'day' })
-    expect(day.meals).toEqual([])
-    expect(day.training).toHaveLength(1)
+    expect(day.meals.map((entry) => [entry.date, entry.profileId])).toEqual([[tomorrow, h.other]])
     const week = await getWorkspace(h.owner, { date: tomorrow, calendarMode: 'week' })
-    expect(week.meals.map((entry) => entry.date)).toEqual([monday, monday])
-    expect(week.training.map((entry) => entry.date)).toEqual([tomorrow])
+    expect(week.meals.map((entry) => entry.date)).toEqual([monday, monday, tomorrow])
     const month = await getWorkspace(h.owner, {
       date,
       calendarMode: 'month',
-      calendarKind: 'meal',
       profileIds: [h.first],
     })
     expect(month.meals.map((entry) => [entry.date, entry.profileId])).toEqual([
       [monday, h.first],
       ['2026-03-30', h.first],
     ])
-    expect(month.training).toEqual([])
     expect((await getWorkspace(h.owner, { date, calendarMode: 'month', profileIds: [] })).meals).toEqual([])
   })
 
-  it('Calendrier : copie atomique et idempotente de repas et séances, heures locales, puis annulation', async () => {
+  it('Calendrier : copie atomique et idempotente de repas, heures locales, puis annulation', async () => {
     const h = await household('calendar-copy', true)
     await confirm(h.owner, draftFor(h.portions), 'dinner')
     await confirm(
@@ -2937,37 +2279,20 @@ describe.skipIf(!pg.socket)('Domaine workspace sur PostgreSQL isolé', () => {
       draftFor(h.portions.slice(0, 1), { name: 'Collation fictive', time: '17:00' }),
       'snack',
     )
-    const sport = {
-      profileId: h.first,
-      date: tomorrow,
-      time: '19:00',
-      name: 'Course fictive',
-      sport: 'Course',
-      minutes: 40,
-      distanceKm: '7',
-      intensity: 'moderate',
-      status: 'planned',
-      targetModel: { waterMl: '1200' },
-    } as const
-    await runCommand(h.owner, { type: 'training', entry: sport })
     const source = await getWorkspace(h.owner, { date, calendarMode: 'week' })
     const draft: CalendarCopy = {
       from: '2026-03-23',
       to: '2026-03-30',
       allowExisting: false,
-      entries: [
-        ...source.meals.map(({ id, version }) => ({ id, version, kind: 'meal' as const })),
-        ...source.training.map(({ id, version }) => ({ id, version, kind: 'training' as const })),
-      ],
+      entries: source.meals.map(({ id, version }) => ({ id, version })),
     }
     const read = () => getWorkspace(h.owner, { date: draft.to, calendarMode: 'week' })
     const result = await runCommand(h.owner, { type: 'previewCalendarCopy', draft })
     expect(result.conflicts).toEqual([])
-    expect(result.calendarPreview?.entries.map((m) => [m.kind, m.date, m.time])).toEqual([
-      ['meal', '2026-04-04', '17:00'],
-      ['meal', '2026-04-04', '19:00'],
-      ['meal', '2026-04-04', '19:00'],
-      ['training', '2026-04-05', '19:00'],
+    expect(result.calendarPreview?.entries.map((m) => [m.date, m.time])).toEqual([
+      ['2026-04-04', '17:00'],
+      ['2026-04-04', '19:00'],
+      ['2026-04-04', '19:00'],
     ])
     expect((await read()).meals).toEqual([])
     const cmd = {
@@ -2982,48 +2307,16 @@ describe.skipIf(!pg.socket)('Domaine workspace sur PostgreSQL isolé', () => {
     expect(destination.meals).toHaveLength(3)
     expect(destination.meals.every((m) => m.status === 'planned' && m.actual.length === 0)).toBe(true)
     expect(destination.meals.map((m) => m.plan[0]!.quantity).sort()).toEqual(['100', '100', '150'])
-    expect(destination.training).toEqual([
-      {
-        id: expect.any(String),
-        version: 1,
-        profileId: h.first,
-        date: '2026-04-05',
-        time: '19:00',
-        name: sport.name,
-        sport: sport.sport,
-        minutes: sport.minutes,
-        status: 'planned',
-        distanceKm: '7',
-        intensity: 'moderate',
-      },
-    ])
     await runCommand(h.owner, { type: 'undo', groupId: first.groupId! })
     expect((await read()).meals).toEqual([])
-    expect((await read()).training).toEqual([])
-    await expect(
-      runCommand(h.owner, {
-        type: 'training',
-        id: destination.training[0]!.id,
-        entry: { ...sport, date: '2026-04-05' },
-      }),
-    ).rejects.toThrow(unavailable)
-    const data = await exportAccountData(h.owner)
-    expect(data.trainingHistory).toHaveLength(2)
-    const archive = unzipSync(
-      await buildExport({ scope: 'account', options: { scope: 'account', separator: ',' }, data }),
-    )
-    const snapshot = JSON.parse(strFromU8(archive['data.json']!))
-    expect(
-      snapshot.training.find((entry: { id: string }) => entry.id === destination.training[0]!.id).detail
-        .calendarCopy,
-    ).toEqual({ groupId: first.groupId, undone: true })
+    expect((await getWorkspace(h.owner, { date, calendarMode: 'week' })).meals).toEqual(source.meals)
   })
 
   it('Calendrier : copie renvoyée si source périmée, profil fermé/archivé, ou arrivée d’un occupant', async () => {
     const h = await household('calendar-conflicts', true)
     await confirm(h.owner, draftFor(h.portions))
     const source = (await view(h.owner)).meals
-    const refs = source.map(({ id, version }) => ({ id, version, kind: 'meal' as const }))
+    const refs = source.map(({ id, version }) => ({ id, version }))
     const draft: CalendarCopy = { entries: refs, from: date, to: tomorrow, allowExisting: false }
     const previewCopy = (input = draft) => runCommand(h.owner, { type: 'previewCalendarCopy', draft: input })
     const revision = (await previewCopy()).calendarPreview!.revision
@@ -3039,7 +2332,6 @@ describe.skipIf(!pg.socket)('Domaine workspace sur PostgreSQL isolé', () => {
       profileId: h.other,
       date: tomorrow,
       closed: true,
-      skipOpen: false,
     })
     await expect(save()).rejects.toThrow(closed)
     expect((await getWorkspace(h.owner, { date: tomorrow })).meals).toEqual([])
@@ -3048,7 +2340,6 @@ describe.skipIf(!pg.socket)('Domaine workspace sur PostgreSQL isolé', () => {
       profileId: h.other,
       date: tomorrow,
       closed: false,
-      skipOpen: false,
     })
     await runCommand(h.owner, {
       type: 'targets',
@@ -3066,21 +2357,21 @@ describe.skipIf(!pg.socket)('Domaine workspace sur PostgreSQL isolé', () => {
       targets: {},
       restrictions: [],
     })
-    const [first] = source
+    const first = source.find(({ profileId }) => profileId === h.first)!
     await runCommand(h.owner, {
-      type: 'actual',
-      id: first!.id,
-      version: first!.version,
-      status: 'planned',
-      lines: [],
+      type: 'reschedule',
+      id: first.id,
+      version: first.version,
+      date,
+      time: '19:30',
     })
     await expect(save()).rejects.toThrow(stale)
     const refreshed = {
       ...draft,
-      entries: (await view(h.owner)).meals.map(({ id, version }) => ({ id, version, kind: 'meal' as const })),
+      entries: (await view(h.owner)).meals.map(({ id, version }) => ({ id, version })),
     }
     const prior = (await previewCopy(refreshed)).calendarPreview!.revision
-    await confirm(h.owner, draftFor(h.portions.slice(0, 1), { date: tomorrow }), 'occupant')
+    await confirm(h.owner, draftFor(h.portions.slice(0, 1), { date: tomorrow, time: '19:30' }), 'occupant')
     await expect(save(refreshed, prior)).rejects.toThrow('Le calendrier a changé')
     expect((await getWorkspace(h.owner, { date: tomorrow })).meals).toHaveLength(1)
     const occupied = await previewCopy(refreshed)
@@ -3224,7 +2515,7 @@ describe.skipIf(!pg.socket)('Domaine workspace sur PostgreSQL isolé', () => {
       lines: h.lines('120'),
     })
     await runCommand(h.owner, { type: 'water', date, profileId: h.other, ml: 200 })
-    await runCommand(h.owner, { type: 'close', date, profileId: h.other, closed: true, skipOpen: false })
+    await runCommand(h.owner, { type: 'close', date, profileId: h.other, closed: true })
     const before = await exportAccountData(h.owner)
     expect(before.consents).toEqual([expect.objectContaining({ profile_id: h.other })])
     expect(before.mealHistory.filter((m) => m.meal_id === doomed.id)).toHaveLength(2)
@@ -3254,6 +2545,48 @@ describe.skipIf(!pg.socket)('Domaine workspace sur PostgreSQL isolé', () => {
     expect(after.water).toEqual([])
   })
 
+  it('Le retrait de l’accord de santé efface les anciennes notes liées sans charger leur contenu', async () => {
+    const h = await household('legacy-notes')
+    await runCommand(h.owner, {
+      type: 'enableHealthJournal',
+      profileId: h.first,
+      noticeVersion: healthNoticeVersion,
+    })
+    const params = [h.owner, h.first, randomUUID()]
+    await admin.query(
+      "INSERT INTO public.cadence_training(owner_id,profile_id,id,date,time,version,detail) VALUES($1,$2,$3,'2024-01-01','10:00',1,'{}')",
+      params,
+    )
+    await admin.query(
+      "INSERT INTO public.cadence_training_notes(owner_id,profile_id,training_id,version,consent_id,note) SELECT owner_id,profile_id,$3,1,id,'Fictif' FROM public.cadence_health_consents WHERE owner_id=$1 AND profile_id=$2 AND active",
+      params,
+    )
+    const count = async () =>
+      (await admin.query('SELECT 1 FROM public.cadence_training_notes WHERE owner_id=$1', [h.owner])).rowCount
+    expect(await count()).toBe(1)
+    await runCommand(h.owner, { type: 'withdrawHealthJournal', profileId: h.first })
+    expect(await count()).toBe(0)
+  })
+
+  it('Les reçus historiques conservent la finalité acceptée sans réactiver une ancienne invitation', async () => {
+    const h = await household('old-consent')
+    const invite = async () => {
+      const { consentUrl } = await runCommand(h.owner, { type: 'inviteProfile', timezone, color })
+      return new URL(consentUrl!, 'https://cadence.example.test').searchParams.get('token')!
+    }
+    const proof = newProof()
+    expect(await acceptConsentWithRights(await invite(), 'Profil historique', proof)).not.toBeNull()
+    const pending = await invite()
+    await admin.query(
+      "UPDATE public.cadence_profile_consents SET purpose='household_nutrition_training',notice_version='v1' WHERE owner_id=$1",
+      [h.owner],
+    )
+    expect(await acceptConsent(pending, 'Invitation obsolète')).toBe(false)
+    expect(await exerciseSubjectRights(proof, { action: 'export' })).toMatchObject({
+      dataset: { consent: { purpose: 'household_nutrition_training', noticeVersion: 'v1' } },
+    })
+  })
+
   it.each(['retrait en premier', 'suppression en premier'])(
     'recrée le profil propriétaire sans réactiver les profils retirés (%s)',
     async (order) => {
@@ -3266,6 +2599,9 @@ describe.skipIf(!pg.socket)('Domaine workspace sur PostgreSQL isolé', () => {
       const proof = newProof()
       const receipt = await acceptConsentWithRights(invitation, 'Invité retiré', proof)
       expect(receipt).not.toBeNull()
+      expect(await exerciseSubjectRights(proof, { action: 'export' })).toMatchObject({
+        dataset: { consent: { purpose: 'household_nutrition', noticeVersion: 'v2' } },
+      })
       const pending = await invite()
       if (order === 'suppression en premier') await removeProfile(h.owner, h.first, 'Profil A')
       const withdrawal = await exerciseSubjectRights(proof, { action: 'withdraw' })
@@ -3443,7 +2779,7 @@ describe.skipIf(!pg.socket)('Domaine workspace sur PostgreSQL isolé', () => {
       type: 'actual',
       id: subjectMeal.id,
       version: subjectMeal.version,
-      status: 'partial',
+      status: 'done',
       lines: h.lines('137'),
     })
     await runCommand(h.owner, { type: 'water', date, profileId: other.id, ml: 200 })
@@ -3453,31 +2789,6 @@ describe.skipIf(!pg.socket)('Domaine workspace sur PostgreSQL isolé', () => {
       profileId: other.id,
       targets: { kcal: { low: '100' } },
       restrictions: [],
-    })
-    await runCommand(h.owner, {
-      type: 'training',
-      entry: {
-        date,
-        time: '12:00',
-        profileId: h.first,
-        name: 'Séance privée A',
-        sport: 'Course fictive',
-        minutes: 41,
-        status: 'planned',
-      },
-    })
-    await runCommand(h.owner, {
-      type: 'training',
-      entry: {
-        date,
-        time: '12:00',
-        profileId: other.id,
-        name: 'Séance privée B',
-        sport: 'Course fictive',
-        minutes: 23,
-        status: 'done',
-        effort: 3,
-      },
     })
     await runCommand(h.owner, {
       type: 'favorite',
@@ -3502,12 +2813,11 @@ describe.skipIf(!pg.socket)('Domaine workspace sur PostgreSQL isolé', () => {
         meals: [
           {
             profileId: 'P1',
-            status: 'partial',
+            status: 'done',
             plannedPortion: [{ ref: 'L1', quantity: '150', unit: 'g' }],
             actualPortion: [{ ref: 'L1', quantity: '137', unit: 'g' }],
           },
         ],
-        training: [{ profileId: 'P1', minutes: 23, effort: 3 }],
         summaries: [{ profileId: 'P1', water: '200', actual: { values: { kcal: '137' } } }],
         targets: [{ date, targets: { kcal: { low: '100' } } }],
       },
@@ -3524,8 +2834,6 @@ describe.skipIf(!pg.socket)('Domaine workspace sur PostgreSQL isolé', () => {
       dinner,
       'Profil A',
       other.name,
-      'Séance privée A',
-      'Séance privée B',
       token,
       invitation,
       hash,
@@ -3679,8 +2987,8 @@ describe.skipIf(!pg.socket)('Domaine workspace sur PostgreSQL isolé', () => {
         ],
       )
       await admin.query(
-        `INSERT INTO public.cadence_export_files (job_id,id,bytes,purge_after)
-        SELECT id,$2,100,expires_at FROM public.cadence_export_jobs WHERE id=$1`,
+        `INSERT INTO public.cadence_export_files (job_id,id,format_version,bytes,purge_after)
+        SELECT id,$2,2,100,expires_at FROM public.cadence_export_jobs WHERE id=$1`,
         [job, file],
       )
       await admin.query(

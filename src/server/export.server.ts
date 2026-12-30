@@ -43,6 +43,7 @@ const worker = { worker: true } as const
 const projection = `j.id,j.scope,j.status,j.created_at AS "createdAt",j.expires_at AS "expiresAt",f.bytes,j.failure_code AS error`
 const jobs = 'public.cadence_export_jobs'
 const files = 'public.cadence_export_files'
+const currentArchive = 'f.format_version = 2'
 const protectedHeaders = {
   'Cache-Control': privateCache,
   'X-Content-Type-Options': 'nosniff',
@@ -133,6 +134,7 @@ export async function listExports(owner: string): Promise<ExportJob[]> {
           `SELECT ${projection} FROM ${jobs} j
       LEFT JOIN ${files} f ON f.job_id=j.id AND f.id=j.ready_file_id
       WHERE j.owner_id=$1 AND j.expires_at > statement_timestamp() AND j.status NOT IN ('deleted','expired')
+        AND (j.status <> 'ready' OR ${currentArchive})
       ORDER BY j.created_at DESC,j.id DESC LIMIT 8`,
           [owner],
         )
@@ -151,7 +153,7 @@ const readyObject = (owner: string, id: string) =>
           `SELECT f.id,f.object_key,f.bytes
   FROM ${jobs} j JOIN ${files} f ON f.job_id=j.id AND f.id=j.ready_file_id
   WHERE j.owner_id=$1 AND j.id=$2 AND j.status='ready' AND j.expires_at > statement_timestamp()
-  AND f.bytes BETWEEN 1 AND $3`,
+  AND ${currentArchive} AND f.bytes BETWEEN 1 AND $3`,
           [owner, id, archiveLimits.zipBytes],
         )
       ).rows[0],
@@ -257,8 +259,8 @@ async function claimExport(): Promise<Claim | undefined> {
     // Une clé distincte par tentative. Sa trace est commise avant tout PUT, même si le worker disparaît.
     const { object_key } = (
       await db.query<ObjectRef>(
-        `INSERT INTO ${files} (job_id,id,purge_after)
-      VALUES ($1,$2,statement_timestamp()+interval '5 minutes') RETURNING object_key`,
+        `INSERT INTO ${files} (job_id,id,format_version,purge_after)
+      VALUES ($1,$2,2,statement_timestamp()+interval '5 minutes') RETURNING object_key`,
         [claim.id, token],
       )
     ).rows[0]!

@@ -168,6 +168,7 @@ export function daily(
   water: string | null,
   closed: boolean,
 ): Summary {
+  // Les repas historiquement partiels contribuent par leur réel, jamais par leur prévu.
   const real = meals.flatMap((m) => (m.status === 'done' || m.status === 'partial' ? m.actual : []))
   const open = meals.flatMap((m) => (m.status === 'planned' ? m.plan : []))
   const actual = calculate(real, catalog.foods, catalog.recipes)
