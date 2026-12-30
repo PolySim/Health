@@ -29,6 +29,7 @@ const portions = new Map<string, Portion>([
   ['Compote de pommes|Tel que vendu', { grams: 100, label: 'portion' }],
   ['Bonbons gélifiés|Tel que vendu', { grams: 5, label: 'bonbon' }],
   ['Courgette avec peau|Cru', { grams: 150, label: 'courgette' }],
+  ['Carotte|Cru', { grams: 61, label: 'carotte' }],
   ['Laitue|Cru', { grams: 30, label: 'portion' }],
   ['Tomate|Cru', { grams: 120, label: 'tomate' }],
   ['Concombre avec peau|Cru', { grams: 100, label: 'portion' }],
