@@ -133,9 +133,6 @@
     gap: 12px;
     margin-block: 16px;
   }
-  & .w-library[hidden] {
-    display: none;
-  }
   & .ciqual {
     container-type: inline-size;
   }
@@ -200,27 +197,10 @@
       text-align: end;
     }
   }
-  & .entry-search-state {
-    min-height: 44px;
-    color: var(--muted);
-  }
-  & .w-library .w-categories button {
-    border-radius: 6px;
-    gap: 5px;
-    flex-wrap: wrap;
-  }
-  & :is(.w-library .w-categories, .w-planner .w-portions) button[aria-pressed='true'] {
+  & .w-planner .w-portions button[aria-pressed='true'] {
     background: var(--tint);
     border-color: var(--accent);
     color: var(--accent);
-  }
-  & .w-library .w-results > details[open] > summary {
-    color: var(--accent);
-    font-weight: 650;
-  }
-  & .w-library .w-results > details > summary:hover {
-    text-decoration: underline;
-    text-underline-offset: 4px;
   }
 }
 @container (max-width: 27rem) {

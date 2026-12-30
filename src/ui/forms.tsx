@@ -1,4 +1,6 @@
 import './entries.css'
+import './library.css'
+import { Plus, Search, X } from 'lucide-react'
 import { Select, Choice } from './select'
 import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState, type ReactNode, type Ref } from 'react'
@@ -19,7 +21,8 @@ import {
   type Values,
 } from '../contracts'
 import { findCiqual } from '../functions'
-import { composition, decimal, labels, list, numeric, pretty, submit, unit, type Run } from './common'
+import { composition, decimal, fmt, labels, list, numeric, pretty, submit, unit, type Run } from './common'
+import { portionGrams, practicalPortion } from '../food-portions'
 import { LibraryPhoto } from './library-media'
 import { clean, Lines } from './meals'
 import { AssistedTargets } from './targets'
@@ -291,11 +294,23 @@ function HealthJournalSettings({ profile, run }: { profile: Profile; run: Run })
   )
 }
 
-function FoodComposition({ food }: { food: Pick<Food, 'unit' | 'values'> }) {
+function FoodComposition({ food }: { food: Food }) {
+  const portion = practicalPortion(food)
+  const basis = portion ? `1 ${portion.label} (≈ ${portion.grams} g)` : `100 ${food.unit}`
+  const fields = nutrients.map((n) => {
+    const value = food.values[n]
+    const scaled = value != null && portion ? fmt(portionGrams(value, portion.grams / 100), 2) : value
+    return (
+      <span key={n}>
+        <span>{labels[n]} </span>
+        <strong>{scaled == null ? '—' : `${scaled} ${unit(n)}`} </strong>
+      </span>
+    )
+  })
   return (
-    <p>
-      Pour 100 {food.unit} :{' '}
-      {nutrients.map((n) => `${labels[n]} ${food.values[n] ?? '—'} ${unit(n)}`).join(' · ')}
+    <p className="lib-composition">
+      <b>Pour {basis} : </b>
+      {fields}
     </p>
   )
 }
@@ -567,7 +582,7 @@ export function FoodForm({
 }) {
   return (
     <form
-      className="w-stack"
+      className="w-stack lib-food-form"
       onSubmit={submit((get, form) => {
         const values: Values = {}
         for (const n of nutrients) if (get(n)) values[n] = decimal(get(n))
@@ -616,7 +631,7 @@ export function FoodForm({
           <Choice value="ml">100 ml</Choice>
         </Select>
       </label>
-      <div className="w-fields">
+      <div className="w-fields lib-nutrients">
         {nutrients.map((n) => (
           <label key={n}>
             {labels[n]} ({unit(n)})<input {...numeric} name={n} defaultValue={version?.values[n]} />
@@ -636,54 +651,99 @@ export function FoodForm({
   )
 }
 
+const listedNutrients = ['kcal', 'protein', 'carbs', 'fat'] as const
+
+function FoodHeading({ title }: { title: string }) {
+  return (
+    <div className="lib-heading">
+      <h2>{title}</h2>
+      <div className="lib-columns" aria-hidden="true">
+        <span>Base</span>
+        {listedNutrients.map((n) => (
+          <span key={n}>{labels[n]}</span>
+        ))}
+      </div>
+    </div>
+  )
+}
+
 function FoodCard({ food, run }: { food: FoodVersion; run: Run }) {
   const { provenance } = food
   const [editing, setEditing] = useState(false)
   return (
-    <details>
-      <summary>
-        {food.name} · {food.state}
-      </summary>
-      {food.version > 1 && <p>Version {food.version}</p>}
-      <FoodComposition food={food} />
-      {provenance && (
-        <p>
-          {food.version > 1 ? 'Révision privée · origine CIQUAL' : 'CIQUAL'} · édition {provenance.edition} ·
-          code {provenance.sourceCode} · {provenance.attribution} · {provenance.license}
-        </p>
-      )}
-      {food.barcode && <p>Code-barres : {food.barcode}</p>}
-      <p>
-        Allergènes :{' '}
-        {food.allergens === null ? 'composition à vérifier' : food.allergens.join(', ') || 'aucun déclaré'}
-      </p>
-      {food.status === 'active' && (
-        <div className="w-stack">
-          <LibraryPhoto kind="food" id={food.id} name={food.name} />
-          <details
-            onToggle={(event) => {
-              if (event.currentTarget.open) setEditing(true)
-            }}
-          >
-            <summary>Réviser cet aliment</summary>
-            {editing && <FoodForm run={run} version={food} />}
-          </details>
-          <button
-            type="button"
-            onClick={() => {
-              if (
-                window.confirm(
-                  `Archiver ${food.name} ? Les repas et autres compositions enregistrées garderont cette fiche.`,
-                )
-              )
-                run({ type: 'archiveFood', id: food.id, expectedVersion: food.version })
-            }}
-          >
-            Archiver cet aliment
-          </button>
+    <div className="lib-item">
+      <details className="lib-record">
+        <summary>
+          {food.name} · {food.state}
+        </summary>
+        <div className="lib-body">
+          <p>
+            {food.aisle}
+            {food.version > 1 && (
+              <>
+                {' '}
+                · <span>Version {food.version}</span>
+              </>
+            )}
+          </p>
+          <FoodComposition food={food} />
+          {provenance && (
+            <p>
+              {food.version > 1 ? 'Révision privée · origine CIQUAL' : 'CIQUAL'} · édition{' '}
+              {provenance.edition} · code {provenance.sourceCode} · {provenance.attribution} ·{' '}
+              {provenance.license}
+            </p>
+          )}
+          {food.barcode && <p>Code-barres : {food.barcode}</p>}
+          <p>
+            Allergènes :{' '}
+            {food.allergens === null
+              ? 'composition à vérifier'
+              : food.allergens.join(', ') || 'aucun déclaré'}
+          </p>
+          {food.status === 'active' && (
+            <div className="lib-actions">
+              <LibraryPhoto kind="food" id={food.id} name={food.name} />
+              <details
+                className="lib-editor"
+                onToggle={(event) => {
+                  if (event.currentTarget.open) setEditing(true)
+                }}
+              >
+                <summary>Réviser cet aliment</summary>
+                {editing && <FoodForm run={run} version={food} />}
+              </details>
+              <button
+                type="button"
+                className="quiet"
+                onClick={() => {
+                  if (
+                    window.confirm(
+                      `Archiver ${food.name} ? Les repas et autres compositions enregistrées garderont cette fiche.`,
+                    )
+                  )
+                    run({ type: 'archiveFood', id: food.id, expectedVersion: food.version })
+                }}
+              >
+                Archiver cet aliment
+              </button>
+            </div>
+          )}
         </div>
-      )}
-    </details>
+      </details>
+      <dl className="lib-columns">
+        <div>
+          <dt>Base</dt>
+          <dd>100 {food.unit}</dd>
+        </div>
+        {listedNutrients.map((n) => (
+          <div key={n}>
+            <dt>{labels[n]}</dt>
+            <dd>{food.values[n] == null ? '—' : `${food.values[n].replace('.', ',')} ${unit(n)}`}</dd>
+          </div>
+        ))}
+      </dl>
+    </div>
   )
 }
 
@@ -729,10 +789,21 @@ export function Library({ data, run }: { data: Workspace; run: Run }) {
       {view === 'ciqual' && (
         <CiqualCatalog foods={data.foods} run={run} initialQuery={search} close={closeView} />
       )}
-      <div className="w-split w-library entry-sheet" hidden={view !== 'library'}>
-        <section className="w-stack">
-          <label>
-            Rechercher dans vos aliments, recettes et favoris
+      <div
+        className="lib-catalog"
+        hidden={view !== 'library'}
+        onKeyDown={(event) => {
+          if (event.key !== 'Escape' || event.defaultPrevented) return
+          const editor = (event.target as HTMLElement).closest<HTMLDetailsElement>('.lib-editor[open]')
+          if (!editor || editor.querySelector('[aria-expanded="true"]')) return
+          editor.open = false
+          editor.querySelector('summary')?.focus()
+        }}
+      >
+        <section className="lib-tools">
+          <label className="lib-search">
+            <Search aria-hidden="true" />
+            <span className="sr-only">Rechercher dans vos aliments, recettes et favoris</span>
             <input
               type="search"
               ref={searchField}
@@ -741,18 +812,91 @@ export function Library({ data, run }: { data: Workspace; run: Run }) {
               onChange={(e) => setSearch(e.target.value)}
             />
           </label>
-          <div className="w-row">
-            <button type="button" ref={compareButton} onClick={() => setView('compare')}>
-              Comparer les aliments
+          <div className="lib-create">
+            <details className="lib-editor" ref={foodForm} name="lib-create">
+              <summary>
+                <Plus aria-hidden="true" />
+                <X aria-hidden="true" />
+                Nouvel aliment
+              </summary>
+              <FoodForm run={run} nameRef={foodName} barcodeRef={barcodeField} />
+            </details>
+            <details className="lib-editor" name="lib-create">
+              <summary>
+                <Plus aria-hidden="true" />
+                <X aria-hidden="true" />
+                Nouvelle recette
+              </summary>
+              <form
+                className="w-stack"
+                onSubmit={submit((get, form) => {
+                  run(
+                    {
+                      type: 'recipe',
+                      recipe: {
+                        name: get('name'),
+                        servings: decimal(get('servings')),
+                        instructions: get('instructions'),
+                        lines: clean(lines),
+                        ...(get('yield') ? { yieldG: decimal(get('yield')) } : {}),
+                      },
+                    },
+                    () => {
+                      form.reset()
+                      setLines([])
+                    },
+                  )
+                })}
+              >
+                <label>
+                  Nom
+                  <input required name="name" />
+                </label>
+                <div className="w-fields">
+                  <label>
+                    Parts
+                    <input {...numeric} required name="servings" />
+                  </label>
+                  <label>
+                    Poids final (g)
+                    <input {...numeric} name="yield" />
+                  </label>
+                </div>
+                <Lines data={data} lines={lines} change={setLines} foodOnly />
+                <label>
+                  Préparation
+                  <textarea name="instructions" />
+                </label>
+                <button className="primary" disabled={!lines.length}>
+                  Créer la recette
+                </button>
+              </form>
+            </details>
+          </div>
+          <div className="lib-links">
+            <button
+              type="button"
+              className="quiet"
+              ref={compareButton}
+              aria-label="Comparer les aliments"
+              onClick={() => setView('compare')}
+            >
+              Comparer
             </button>
             {data.ciqualAvailable && (
-              <button type="button" ref={catalogButton} onClick={() => setView('ciqual')}>
-                Consulter le catalogue CIQUAL
+              <button
+                type="button"
+                className="quiet"
+                ref={catalogButton}
+                aria-label="Consulter le catalogue CIQUAL"
+                onClick={() => setView('ciqual')}
+              >
+                Catalogue CIQUAL
               </button>
             )}
           </div>
           {!empty && (
-            <div className="w-categories" role="group" aria-label="Filtrer la bibliothèque">
+            <div className="lib-filters" role="group" aria-label="Filtrer la bibliothèque">
               {Object.entries(categories).map(([name, count]) => (
                 <button
                   type="button"
@@ -765,8 +909,8 @@ export function Library({ data, run }: { data: Workspace; run: Run }) {
               ))}
             </div>
           )}
-          <div className="w-between entry-search-state">
-            <p role="status">
+          <div className="lib-status">
+            <p role="status" className={resultCount ? 'sr-only' : undefined}>
               {empty
                 ? 'Votre bibliothèque est vide.'
                 : !resultCount
@@ -786,9 +930,6 @@ export function Library({ data, run }: { data: Workspace; run: Run }) {
                 Effacer les filtres
               </button>
             )}
-            <div className="w-shortcuts">
-              <a href="#creer">Ajouter un aliment ou une recette</a>
-            </div>
           </div>
           {barcode && !knownBarcode && (
             <button
@@ -804,7 +945,7 @@ export function Library({ data, run }: { data: Workspace; run: Run }) {
             </button>
           )}
         </section>
-        <section className="w-stack w-results">
+        <section className="lib-results">
           {show('Favoris') && !!favorites.length && <h2>Favoris</h2>}
           {show('Favoris') &&
             favorites.map((f) => (
@@ -831,72 +972,18 @@ export function Library({ data, run }: { data: Workspace; run: Run }) {
                 <LibraryPhoto kind="recipe" id={r.id} name={r.name} />
               </details>
             ))}
-          {show('Aliments') && !!foods.length && <h2>Aliments</h2>}
-          {show('Aliments') && foods.map((food) => <FoodCard key={food.id} food={food} run={run} />)}
+          {show('Aliments') && !!foods.length && <FoodHeading title="Aliments" />}
+          {show('Aliments') &&
+            foods.map((food) => <FoodCard key={`${food.id}:${food.version}`} food={food} run={run} />)}
           {show('Aliments') && !!archived.length && (
-            <details className="w-entry">
+            <details>
               <summary>Aliments archivés</summary>
+              <FoodHeading title="Archives" />
               {archived.map((food) => (
                 <FoodCard key={food.id} food={food} run={run} />
               ))}
             </details>
           )}
-        </section>
-        <section className="w-panel w-stack">
-          <h2 id="creer" tabIndex={-1}>
-            Enrichir la bibliothèque
-          </h2>
-          <details ref={foodForm}>
-            <summary>Nouvel aliment</summary>
-            <FoodForm run={run} nameRef={foodName} barcodeRef={barcodeField} />
-          </details>
-          <details>
-            <summary>Nouvelle recette</summary>
-            <form
-              className="w-stack"
-              onSubmit={submit((get, form) => {
-                run(
-                  {
-                    type: 'recipe',
-                    recipe: {
-                      name: get('name'),
-                      servings: decimal(get('servings')),
-                      instructions: get('instructions'),
-                      lines: clean(lines),
-                      ...(get('yield') ? { yieldG: decimal(get('yield')) } : {}),
-                    },
-                  },
-                  () => {
-                    form.reset()
-                    setLines([])
-                  },
-                )
-              })}
-            >
-              <label>
-                Nom
-                <input required name="name" />
-              </label>
-              <div className="w-fields">
-                <label>
-                  Parts
-                  <input {...numeric} required name="servings" />
-                </label>
-                <label>
-                  Poids final (g)
-                  <input {...numeric} name="yield" />
-                </label>
-              </div>
-              <Lines data={data} lines={lines} change={setLines} foodOnly />
-              <label>
-                Préparation
-                <textarea name="instructions" />
-              </label>
-              <button className="primary" disabled={!lines.length}>
-                Créer la recette
-              </button>
-            </form>
-          </details>
         </section>
       </div>
     </>

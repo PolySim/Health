@@ -1,0 +1,303 @@
+.workspace .lib-catalog {
+  container-type: inline-size;
+  --metrics: min(60%, 38rem);
+
+  & .lib-tools {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    align-items: center;
+    gap: 12px 18px;
+  }
+  & .lib-search {
+    position: relative;
+    align-items: center;
+  }
+  & .lib-search svg {
+    position: absolute;
+    left: 12px;
+    color: var(--muted);
+    pointer-events: none;
+  }
+  & .lib-search input {
+    padding-inline-start: 40px;
+  }
+  & :is(.lib-create, .lib-links, .lib-actions, .lib-status, .lib-filters) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  & .lib-create > details > summary {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 12px;
+    border: 1px solid var(--field);
+    border-radius: 6px;
+  }
+  & .lib-create > details:first-child:not([open]) > summary {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--paper);
+  }
+  & .lib-create > details:not([open]) svg:last-child,
+  & .lib-create > details[open] svg:first-child,
+  & .lib-create summary::-webkit-details-marker {
+    display: none;
+  }
+  & .lib-create:has([open]),
+  & .lib-tools:has(.lib-create [open]) .lib-search,
+  & .lib-status,
+  & .lib-tools > button {
+    grid-column: 1 / -1;
+  }
+  & .lib-create:has([open]) > details:not([open]) {
+    display: none;
+  }
+  & .lib-editor[open],
+  & .lib-actions > details[open] {
+    flex: 1 0 100%;
+  }
+  & .lib-create > details[open] > summary {
+    width: fit-content;
+    border-color: transparent;
+    padding-left: 0;
+  }
+  & .lib-editor > form {
+    max-width: 52rem;
+    margin-inline: auto;
+    padding-block: 8px 24px;
+    gap: 14px;
+  }
+  & .lib-editor .w-fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+  & .lib-links {
+    grid-column: 2;
+    justify-content: end;
+  }
+  & .lib-filters {
+    grid-column: 1;
+    grid-row: 2;
+  }
+  & .lib-tools:has(.lib-create [open]) .lib-filters {
+    grid-row: 3;
+  }
+  & .lib-filters button[aria-pressed] {
+    border: none;
+    border-radius: 0;
+    background: none;
+    color: var(--muted);
+    padding: 6px;
+    gap: 5px;
+  }
+  & .lib-filters button[aria-pressed] span {
+    font-weight: 400;
+  }
+  & .lib-filters button[aria-pressed='true'] {
+    box-shadow: inset 0 -3px var(--accent);
+    color: var(--accent);
+  }
+  & .lib-filters button[aria-pressed]:enabled:hover {
+    background: var(--tint);
+  }
+  & .lib-status:not(:has(button, p:not(.sr-only))) {
+    position: absolute;
+  }
+  & .lib-status {
+    font-size: 0.925rem;
+  }
+  & .lib-tools > button {
+    justify-self: start;
+  }
+  & .lib-results > h2,
+  & .lib-heading {
+    margin-top: 24px;
+    padding-bottom: 10px;
+  }
+  & .lib-results > :is(details, div:not(.lib-heading)),
+  & .lib-item {
+    border-top: 1px solid var(--line);
+  }
+  & .lib-results > div:not(.lib-heading, .lib-item),
+  & .lib-results > details[open] {
+    padding-block: 10px;
+  }
+  & .lib-heading,
+  & .lib-item {
+    display: grid;
+    grid-template-columns: 1fr var(--metrics);
+    align-items: baseline;
+  }
+  & .lib-record {
+    grid-column: 1 / -1;
+    grid-row: 1;
+  }
+  & .lib-record > summary {
+    font-size: 1rem;
+    line-height: 1.4;
+    padding: 15px calc(var(--metrics) + 10px) 15px 6px;
+    color: var(--ink);
+    margin: 0;
+  }
+  & .lib-record > summary::marker {
+    color: var(--accent);
+    font-size: 0.8em;
+  }
+  & .lib-record[open] > summary,
+  & .lib-record > summary:hover {
+    background: var(--tint);
+    color: var(--deep);
+    text-decoration: none;
+  }
+  & .lib-columns {
+    grid-area: 1 / 2;
+    display: grid;
+    grid-template-columns: 0.85fr 1.15fr repeat(3, 1fr);
+    text-align: right;
+    color: var(--muted);
+    font-size: 0.875rem;
+    margin: 0;
+    padding-right: 8px;
+    pointer-events: none;
+    z-index: 1;
+  }
+  & .lib-columns dd {
+    margin: 0;
+    font-size: 0.95rem;
+    color: var(--ink);
+  }
+  & .lib-columns > div:nth-child(2) dd {
+    font-weight: 650;
+  }
+  & .lib-columns dt {
+    position: absolute;
+    clip-path: inset(50%);
+  }
+  & .lib-body {
+    display: grid;
+    gap: 10px;
+    padding: 14px 8px;
+    font-size: 0.925rem;
+  }
+  & .lib-composition {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 8px;
+    max-width: none;
+  }
+  & .lib-composition b {
+    grid-column: 1 / -1;
+    color: var(--ink);
+  }
+  & .lib-composition strong {
+    display: block;
+    font-size: 1rem;
+    color: var(--ink);
+  }
+  & .lib-actions {
+    gap: 4px 24px;
+  }
+  & .lib-actions > button {
+    margin-left: auto;
+    color: var(--muted);
+  }
+}
+
+@container (min-width: 42rem) {
+  .workspace .lib-catalog .lib-food-form {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: end;
+    & .lib-nutrients,
+    & .primary {
+      grid-column: 1 / -1;
+    }
+    & .lib-nutrients {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+    & .primary {
+      justify-self: end;
+    }
+    & .w-check {
+      min-height: 44px;
+    }
+  }
+}
+
+@container (max-width: 47rem) {
+  .workspace .lib-catalog {
+    & .lib-tools {
+      display: flex;
+      flex-direction: column;
+      align-items: stretch;
+      gap: 8px;
+    }
+    & .lib-create > details {
+      flex: 1;
+    }
+    & .lib-create > details > summary {
+      padding-inline: 3px;
+    }
+    & .lib-links {
+      justify-content: center;
+    }
+    & .lib-filters {
+      justify-content: space-between;
+      gap: 0;
+    }
+    & .lib-filters button[aria-pressed] {
+      padding-inline: 2px;
+      font-size: 0.875rem;
+    }
+    & .lib-item,
+    & .lib-heading {
+      display: block;
+    }
+    & .lib-record > summary {
+      padding: 12px 0 8px;
+    }
+    & .lib-heading .lib-columns,
+    & .lib-record[open] + dl {
+      display: none;
+    }
+    & .lib-columns {
+      padding: 0 0 12px;
+      text-align: center;
+      font-size: 0.8rem;
+    }
+    & .lib-columns dt {
+      position: static;
+      clip-path: none;
+    }
+    & .lib-columns dd {
+      font-size: 0.875rem;
+    }
+    & .lib-composition {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+    & .lib-body {
+      padding-inline: 0;
+    }
+  }
+}
+
+@container (max-width: 22rem) {
+  .workspace .lib-catalog {
+    & .lib-filters button[aria-pressed] {
+      flex-direction: column;
+      gap: 0;
+    }
+    & .lib-columns {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+    & .lib-columns > div:first-child {
+      grid-column: 1 / -1;
+      display: flex;
+      justify-content: center;
+      align-items: baseline;
+      gap: 4px;
+    }
+  }
+}

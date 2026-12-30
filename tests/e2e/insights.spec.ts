@@ -57,18 +57,18 @@ test('Bilan : revue accessible et confirmation de la portion pour le seul profil
   await expect(effect.getByText('780 kcal', { exact: true })).toBeVisible()
   await expect(
     page.getByTestId('daily-summary').getByRole('row').filter({ hasText: 'Énergie' }).getByRole('cell'),
-  ).toHaveText(['—', '690', '690'])
+  ).toHaveText(['690', '—', '690', '690'])
   expect(
     await page.locator('.workspace').evaluate((node) => node.scrollWidth - node.clientWidth),
   ).toBeLessThanOrEqual(1)
   await page.getByRole('button', { name: 'Confirmer pour Alex' }).click()
   await expect(
     page.getByTestId('daily-summary').getByRole('row').filter({ hasText: 'Énergie' }).getByRole('cell'),
-  ).toHaveText(['—', '780', '780'])
+  ).toHaveText(['780', '—', '780', '780'])
   await chooseOption(page, activeProfile(page), 'Camille')
   await expect(page.getByRole('heading', { name: 'Adéquation aux objectifs de Camille' })).toBeVisible()
   await expect(
     page.getByTestId('daily-summary').getByRole('row').filter({ hasText: 'Énergie' }).getByRole('cell'),
-  ).toHaveText(['—', '538', '538'])
+  ).toHaveText(['538', '—', '538', '538'])
   await expect(page.getByText(/^Vérifier :/)).toHaveCount(0)
 })

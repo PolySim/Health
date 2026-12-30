@@ -173,6 +173,11 @@ export function daily(
   const actual = calculate(real, catalog.foods, catalog.recipes)
   return {
     date,
+    planned: calculate(
+      meals.flatMap((m) => m.plan),
+      catalog.foods,
+      catalog.recipes,
+    ),
     actual,
     remaining: calculate(open, catalog.foods, catalog.recipes),
     projected: calculate([...real, ...open], catalog.foods, catalog.recipes),

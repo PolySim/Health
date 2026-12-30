@@ -358,7 +358,7 @@ export const commandSchema = z
     z.strictObject({ type: z.literal('recipe'), recipe }),
     z.strictObject({ type: z.literal('favorite'), favorite }),
     z.strictObject({ type: z.literal('preview'), draft }),
-    z.strictObject({ type: z.literal('plan'), draft, key: planKey }),
+    z.strictObject({ type: z.literal('plan'), draft, key: planKey, consumed: z.literal(true).optional() }),
     z.strictObject({ type: z.literal('previewCalendarCopy'), draft: calendarCopy }),
     z.strictObject({ type: z.literal('confirmCalendarCopy'), draft: calendarCopy, revision, key: planKey }),
     z.strictObject({ type: z.literal('previewCalendarMove'), draft: calendarMove }),

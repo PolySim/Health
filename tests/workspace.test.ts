@@ -1253,6 +1253,23 @@ describe.skipIf(!pg.socket)('Domaine workspace sur PostgreSQL isolé', () => {
     expect(await counts(h.owner)).toEqual({ groups: 2, meals: 5, history: 5, keys: 2 })
   })
 
+  it('Saisie directe : une portion unique, sans doublon ni consommation future ou collective', async () => {
+    const h = await household('quick', true)
+    const draft = draftFor(h.portions.slice(0, 1), { date: '2020-03-28' })
+    const save = (value: Draft) =>
+      runCommand(h.owner, { type: 'plan', consumed: true, key: 'direct', draft: value })
+    await expect(save({ ...draft, date: '2099-01-02' })).rejects.toThrow('Un repas à venir')
+    await expect(save({ ...draft, portions: h.portions })).rejects.toThrow('un seul profil')
+    await expect(save({ ...draft, repeat: { count: 2, days: 1 } })).rejects.toThrow('un seul repas')
+    await save(draft)
+    await save(draft)
+    await expect(confirm(h.owner, draft, 'direct')).rejects.toThrow('Cette clé')
+    expect(await counts(h.owner)).toEqual({ groups: 1, meals: 1, history: 1, keys: 1 })
+    const saved = await getWorkspace(h.owner, { date: draft.date, profileId: h.first })
+    expect(saved.meals).toMatchObject([{ status: 'done', actual: draft.portions[0]!.lines }])
+    expect(saved.summary?.projected).toEqual(saved.summary?.actual)
+  })
+
   it('T05 : deux confirmations réellement concurrentes d’une copie retournent le même lot', async () => {
     const h = await household('retry', true)
     await confirm(h.owner, draftFor(h.portions.slice(0, 1)), 'source')

@@ -227,6 +227,7 @@ export type Favorite = { id: string; name: string; lines: Line[]; presets: Recor
 export type Total = { values: Values; incomplete: Nutrient[] }
 export type Summary = {
   date: string
+  planned: Total
   actual: Total
   remaining: Total
   projected: Total
@@ -426,7 +427,7 @@ export type Command =
   | { type: 'recipe'; recipe: Omit<Recipe, 'id'> }
   | { type: 'favorite'; favorite: Omit<Favorite, 'id'> }
   | { type: 'preview'; draft: PlanDraft }
-  | { type: 'plan'; draft: PlanDraft; key: string }
+  | { type: 'plan'; draft: PlanDraft; key: string; consumed?: true }
   | { type: 'previewCalendarCopy'; draft: CalendarCopy }
   | { type: 'confirmCalendarCopy'; draft: CalendarCopy; revision: string; key: string }
   | { type: 'previewCalendarMove'; draft: CalendarMove }

@@ -61,6 +61,7 @@ const projectTotal = ({ values, incomplete }: Total): Total => ({
 })
 const projectSummary = ({
   date,
+  planned,
   actual,
   remaining,
   projected,
@@ -71,6 +72,7 @@ const projectSummary = ({
   coverage,
 }: Summary): Summary => ({
   date,
+  planned: projectTotal(planned),
   actual: projectTotal(actual),
   remaining: projectTotal(remaining),
   projected: projectTotal(projected),

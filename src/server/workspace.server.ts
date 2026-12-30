@@ -1022,10 +1022,16 @@ async function preview(db: PoolClient, owner: string, draft: PlanDraft): Promise
   }
 }
 
-async function plan(db: PoolClient, owner: string, draft: PlanDraft, key: string): Promise<Feedback> {
+async function plan(
+  db: PoolClient,
+  owner: string,
+  draft: PlanDraft,
+  key: string,
+  consumed = false,
+): Promise<Feedback> {
   const keyDigest = digest(key)
   // Les objets Zod ressortent dans l'ordre du schéma ; les tableaux gardent l'ordre saisi.
-  const request = digest(json(draft))
+  const request = digest(json(consumed ? { draft, consumed } : draft))
   const prior = await first<{ group_id: string; request_digest: string }>(
     db,
     `SELECT group_id,request_digest FROM public.cadence_plan_keys WHERE owner_id=$1 AND key_digest=$2`,
@@ -1034,7 +1040,15 @@ async function plan(db: PoolClient, owner: string, draft: PlanDraft, key: string
   if (prior) {
     if (prior.request_digest !== request)
       fail('Cette clé a déjà servi pour un autre lot. Créez un nouvel aperçu.')
+    if (consumed) return ok('Ce repas est déjà enregistré.')
     return { message: 'Ce lot a déjà été enregistré.', groupId: prior.group_id }
+  }
+  if (consumed) {
+    if (draft.repeat || draft.portions.length !== 1 || draft.mode === 'suggestion')
+      fail('Choisissez un seul repas et un seul profil.')
+    const profile = await person(db, owner, draft.portions[0]!.profileId)
+    const today = new Intl.DateTimeFormat('sv-SE', { timeZone: profile.timezone }).format(new Date())
+    if (draft.date > today) fail('Un repas à venir doit être planifié.')
   }
   const { dates, conflicts, totals } = await checkDraft(db, owner, draft)
   if (conflicts.length)
@@ -1047,7 +1061,8 @@ async function plan(db: PoolClient, owner: string, draft: PlanDraft, key: string
   ])
   await db.query(
     `INSERT INTO public.cadence_meals (owner_id,id,profile_id,group_id,occurrence_date,date,time,name,version,status,plan,actual)
-    SELECT $1,d.id,d.profile_id,$2,d.date,d.date,$3,$4,1,'planned',d.plan,'[]'::jsonb
+    SELECT $1,d.id,d.profile_id,$2,d.date,d.date,$3,$4,1,CASE WHEN $6::boolean THEN 'done' ELSE 'planned' END,
+      d.plan,CASE WHEN $6 THEN d.plan ELSE '[]'::jsonb END
     FROM jsonb_to_recordset($5::jsonb) AS d(id uuid,profile_id uuid,date date,plan jsonb)`,
     [
       owner,
@@ -1064,12 +1079,14 @@ async function plan(db: PoolClient, owner: string, draft: PlanDraft, key: string
           })),
         ),
       ),
+      consumed,
     ],
   )
   await db.query(
     'INSERT INTO public.cadence_plan_keys (owner_id,key_digest,request_digest,group_id) VALUES ($1,$2,$3,$4)',
     [owner, keyDigest, request, groupId],
   )
+  if (consumed) return { message: 'Repas enregistré.', totals }
   return { message: 'Repas planifiés.', groupId, totals }
 }
 
@@ -1733,7 +1750,7 @@ async function changeMeal(
       ? 'Portion supprimée.'
       : command.type === 'reschedule'
         ? 'Portion déplacée.'
-        : 'Réel mis à jour.',
+        : 'Repas mis à jour.',
   )
 }
 
@@ -2266,7 +2283,7 @@ export async function runCommand(userId: string, command: Command): Promise<Feed
         return ok('Favori enregistré.')
       }
       case 'plan':
-        return plan(db, userId, cmd.draft, cmd.key)
+        return plan(db, userId, cmd.draft, cmd.key, cmd.consumed)
       case 'confirmCalendarCopy':
         return confirmCalendarCopy(db, userId, cmd)
       case 'confirmCalendarMove':

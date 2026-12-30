@@ -66,6 +66,7 @@ function Totals({ summary: s }: { summary: Summary }) {
         <thead>
           <tr>
             <th scope="col">Apport</th>
+            <th scope="col">Prévu</th>
             <th scope="col">Consommé</th>
             <th scope="col">Prévu restant</th>
             <th scope="col">Projection</th>
@@ -82,6 +83,7 @@ function Totals({ summary: s }: { summary: Summary }) {
                     {labels[n]} <span>({unit(n)})</span>
                     {target && <small>Cible : {targetText(n, target)}</small>}
                   </th>
+                  <td data-label="Prévu">{amount(s.planned, n)}</td>
                   <td data-label="Consommé">{amount(s.actual, n)}</td>
                   <td data-label="Prévu restant">{amount(s.remaining, n)}</td>
                   <td data-label="Projection">{amount(s.projected, n)}</td>
@@ -323,8 +325,10 @@ export function Day({
             <h2>Repas de {profile.name}</h2>
             {s?.closed ? (
               <p>Journée clôturée</p>
-            ) : meals.length ? (
-              <p>{open ? `${open} repas à valider` : 'Tous les repas ont été traités'}</p>
+            ) : open ? (
+              <p>
+                {open} repas planifié{open > 1 ? 's' : ''}
+              </p>
             ) : null}
           </div>
           <button className="primary" onClick={() => navigate('add')}>
@@ -1519,10 +1523,12 @@ export function Insights({ data, navigate, profile, view, run }: Context) {
                     </td>
                     <td>
                       {day ? (
-                        <>
+                        <span className="daily-coverage">
+                          <span aria-hidden="true">
+                            <span style={{ width: `${day.coverage}%` }} />
+                          </span>
                           {fmt(String(day.coverage), 1)} %
-                          <meter aria-hidden="true" min={0} max={100} value={Number(day.coverage)} />
-                        </>
+                        </span>
                       ) : (
                         '—'
                       )}

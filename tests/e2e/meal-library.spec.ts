@@ -10,6 +10,24 @@ import {
   test,
 } from './fixtures'
 
+test('Saisir un repas consommé sans aperçu ni deuxième validation', async ({ page, request }) => {
+  await signIn(page, await register(page, request, 'Saisie directe'))
+  await seedDemo(page)
+  await go(page, 'Ajouter')
+  await page.getByLabel('Date du repas').fill('28/03/2024')
+  await chooseOption(page, combobox(page, 'Repas favori'), 'Dîner riz')
+  await page.getByRole('button', { name: 'Enregistrer comme consommé' }).click()
+  await expect(page.getByRole('heading', { name: 'Repas de Alex' })).toBeVisible()
+  await page.reload()
+  const meal = page.getByRole('article').filter({ hasText: 'Dîner riz' })
+  await expect(meal).toHaveCount(1)
+  await expect(meal.getByText('Consommé', { exact: true })).toBeVisible()
+  await expect(meal.getByText(/Riz 120 g/)).toHaveCount(1)
+  await expect(
+    page.getByTestId('daily-summary').getByRole('row').filter({ hasText: 'Énergie' }).getByRole('cell'),
+  ).toHaveText(['690', '690', '—', '690'])
+})
+
 test('Bibliothèque filtrée et correction d’une portion avant confirmation', async ({
   page,
   request,

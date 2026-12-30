@@ -1,6 +1,6 @@
 import { Select, Choice } from './select'
 import { DateField } from './date-field'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { Check, Plus, Trash2 } from 'lucide-react'
 import {
   inactiveCompositionRefs,
@@ -13,10 +13,18 @@ import {
   type Workspace,
 } from '../contracts'
 import { amount, composition, decimal, fmt, numeric, submit, title, type Run } from './common'
+import { portionGrams, portionsFromGrams, practicalPortion } from '../food-portions'
 
-type Editor = { data: Workspace; lines: Line[]; change: (lines: Line[]) => void; foodOnly?: boolean }
+type EntryLine = Line & { portionG?: number | undefined; originalGrams?: string | undefined }
+type Editor = {
+  data: Workspace
+  lines: EntryLine[]
+  change: (lines: EntryLine[]) => void
+  foodOnly?: boolean
+}
 export function Lines({ data, lines, change, foodOnly }: Editor) {
   const group = useRef<HTMLDivElement>(null)
+  const equivalenceId = useId()
   function focusLine(index: number) {
     requestAnimationFrame(() => {
       const quantity = group.current?.querySelectorAll<HTMLInputElement>('.w-line input[aria-invalid]')[index]
@@ -54,7 +62,11 @@ export function Lines({ data, lines, change, foodOnly }: Editor) {
     if (!option) return
     const { kind, unit, quantity } = option
     const next = lines.slice()
-    next[index] = { kind, ref, unit, quantity }
+    const food = kind === 'food' ? data.foods.find((f) => f.id === ref) : undefined
+    const portion = food && practicalPortion(food)
+    next[index] = portion
+      ? { kind, ref, unit, quantity: '1', portionG: portion.grams }
+      : { kind, ref, unit, quantity }
     change(next)
     focusLine(index)
   }
@@ -62,11 +74,14 @@ export function Lines({ data, lines, change, foodOnly }: Editor) {
     <div className="w-stack entry-lines" ref={group}>
       {lines.map((l, i) => {
         const name = title(data, l) ?? 'Ingrédient'
-        const update = (patch: Partial<Line>) =>
+        const update = (patch: Partial<EntryLine>) =>
           change(lines.map((item, k) => (k === i ? { ...item, ...patch } : item)))
+        const food = l.kind === 'food' ? data.foods.find((f) => f.id === l.ref) : undefined
+        const portion = food && practicalPortion(food)
+        const equivalent = `${equivalenceId}-${i}`
         const unknown =
           l.kind === 'food'
-            ? data.foods.find((f) => f.id === l.ref)?.allergens == null
+            ? food?.allergens == null
             : data.recipes
                 .find((r) => r.id === l.ref)
                 ?.lines.some(
@@ -95,10 +110,35 @@ export function Lines({ data, lines, change, foodOnly }: Editor) {
               required
               aria-invalid={!positive(l)}
               aria-label={`Quantité de ${name}`}
+              aria-describedby={portion ? equivalent : undefined}
               value={l.quantity}
-              onChange={(e) => update({ quantity: e.target.value })}
+              onChange={(e) => update({ quantity: e.target.value, originalGrams: undefined })}
             />
-            {l.kind === 'recipe' && data.recipes.find((r) => r.id === l.ref)?.yieldG ? (
+            {portion ? (
+              <Select
+                aria-label={`Unité de ${name}`}
+                value={l.portionG ? 'portion' : 'g'}
+                onValueChange={(nextUnit) => {
+                  if (nextUnit === 'g') {
+                    update({
+                      quantity: positive(l) ? entryQuantity(l) : l.quantity,
+                      portionG: undefined,
+                      originalGrams: undefined,
+                    })
+                  } else {
+                    const grams = positive(l) ? entryQuantity(l) : undefined
+                    update({
+                      quantity: grams ? portionsFromGrams(grams, portion.grams) : l.quantity,
+                      portionG: portion.grams,
+                      originalGrams: grams,
+                    })
+                  }
+                }}
+              >
+                <Choice value="portion">{portion.label}</Choice>
+                <Choice value="g">g</Choice>
+              </Select>
+            ) : l.kind === 'recipe' && data.recipes.find((r) => r.id === l.ref)?.yieldG ? (
               <Select
                 aria-label={`Unité de ${name}`}
                 value={l.unit}
@@ -121,8 +161,14 @@ export function Lines({ data, lines, change, foodOnly }: Editor) {
             >
               <Trash2 />
             </button>
+            {portion && (
+              <small id={equivalent}>
+                {positive(l) && l.portionG ? `≈ ${fmt(entryQuantity(l))} g · ` : ''}1 {portion.label} ≈{' '}
+                {portion.grams} g
+              </small>
+            )}
             {!positive(l) && (
-              <small className="w-quantity-error">Saisissez une quantité supérieure à zéro.</small>
+              <small className="w-quantity-error">Saisissez une quantité valide, supérieure à zéro.</small>
             )}
             {unknown && <small>Allergènes : composition à vérifier</small>}
           </div>
@@ -146,12 +192,22 @@ export function Lines({ data, lines, change, foodOnly }: Editor) {
     </div>
   )
 }
-export const clean = (lines: Line[]) => lines.map((l) => ({ ...l, quantity: decimal(l.quantity) }))
-const positive = (l: Line) => /^\d+([.,]\d+)?$/.test(l.quantity) && Number(decimal(l.quantity)) > 0
+const entryQuantity = (line: EntryLine) =>
+  line.originalGrams ?? (line.portionG ? portionGrams(line.quantity, line.portionG) : decimal(line.quantity))
+export const clean = (lines: EntryLine[]): Line[] =>
+  lines.map((line) => ({ kind: line.kind, ref: line.ref, unit: line.unit, quantity: entryQuantity(line) }))
+const positive = (line: EntryLine) => {
+  const pattern = /^\d{1,12}([.,]\d{1,9})?$/
+  return (
+    (line.originalGrams !== undefined || pattern.test(line.quantity)) &&
+    pattern.test(entryQuantity(line)) &&
+    /[1-9]/.test(entryQuantity(line))
+  )
+}
 const valid = (lines: Line[]) => lines.length > 0 && lines.every(positive)
 function combined(draft: Draft) {
   const items = new Map<string, Line>()
-  for (const l of draft.portions.flatMap((p) => p.lines)) {
+  for (const l of clean(draft.portions.flatMap((p) => p.lines))) {
     const key = l.ref + l.unit
     items.set(key, {
       ...l,
@@ -233,8 +289,31 @@ export function Planner({ data, profile, date, run, finish, source, actual }: Se
       setPreview(undefined)
     }
   }
+  const direct = useRef<{ signature: string; key: string } | undefined>(undefined)
+  const single = !draft.repeat && draft.portions.length === 1
+  const today = new Intl.DateTimeFormat('sv-SE', {
+    timeZone: person(current.profileId)?.timezone ?? profile.timezone,
+  }).format(new Date())
+  const consumed = draft.date <= today
+  function normalizedDraft() {
+    return { ...draft, portions: draft.portions.map((p) => ({ ...p, lines: clean(p.lines) })) }
+  }
+  function saveDirect() {
+    const normalized = normalizedDraft()
+    const signature = JSON.stringify([normalized, consumed])
+    if (direct.current?.signature !== signature) direct.current = { signature, key: crypto.randomUUID() }
+    run(
+      {
+        type: 'plan',
+        draft: normalized,
+        key: direct.current.key,
+        ...(consumed ? { consumed: true as const } : {}),
+      },
+      () => finish(normalized),
+    )
+  }
   function review() {
-    const normalized = { ...draft, portions: draft.portions.map((p) => ({ ...p, lines: clean(p.lines) })) }
+    const normalized = normalizedDraft()
     run({ type: 'preview', draft: normalized }, (feedback) =>
       setPreview({ feedback, draft: normalized, key: crypto.randomUUID() }),
     )
@@ -475,15 +554,27 @@ export function Planner({ data, profile, date, run, finish, source, actual }: Se
             Ajouter aux repas existants sans les remplacer
           </label>
         )}
+        {single && (!preview || consumed) && (
+          <button
+            type="button"
+            className="primary"
+            disabled={!ready || !!conflicts.length}
+            onClick={(event) => {
+              if (event.currentTarget.form?.reportValidity()) saveDirect()
+            }}
+          >
+            {consumed ? 'Enregistrer comme consommé' : 'Planifier le repas'}
+          </button>
+        )}
         {!preview ? (
-          <button disabled={!ready} className="primary">
+          <button disabled={!ready} className={single ? '' : 'primary'}>
             Prévisualiser
           </button>
         ) : (
           <>
             <button
               type="button"
-              className="primary"
+              className={single && consumed ? '' : 'primary'}
               disabled={!ready || (!!conflicts.length && !draft.allowExisting)}
               onClick={(event) => {
                 if (!event.currentTarget.form?.reportValidity()) return
@@ -543,17 +634,22 @@ export function MealRow({
         <h3>{m.name}</h3>
         <span>{status[m.status]}</span>
       </div>
-      <p>Prévu : {composition(data, m.plan)}</p>
-      {!!m.actual.length && <p>Réel : {composition(data, m.actual)}</p>}
+      {!editing && <p>{composition(data, m.actual.length ? m.actual : m.plan)}</p>}
       <div className="w-row">
-        {m.status === 'planned' && (
+        {!editing && m.status === 'planned' && (
           <button className="primary" onClick={() => record('done', m.plan)}>
             <Check />
-            Consommé tel quel
+            Marquer comme consommé
           </button>
         )}
-        <button aria-expanded={editing} onClick={() => setEditing(!editing)}>
-          {editing ? 'Fermer' : 'Ajuster le réel'}
+        <button
+          aria-expanded={editing}
+          onClick={() => {
+            if (editing) setLines(m.actual.length ? m.actual : m.plan)
+            setEditing(!editing)
+          }}
+        >
+          {editing ? 'Annuler' : 'Modifier les quantités'}
         </button>
       </div>
       {editing && (
@@ -561,7 +657,7 @@ export function MealRow({
           <Lines data={data} lines={lines} change={setLines} />
           <div className="w-row">
             <button className="primary" disabled={!valid(lines)} onClick={() => record('done', lines)}>
-              Enregistrer le réel
+              {m.status === 'done' ? 'Enregistrer' : 'Enregistrer comme consommé'}
             </button>
             <button disabled={!valid(lines)} onClick={() => record('partial', lines)}>
               Partiellement consommé
@@ -573,11 +669,13 @@ export function MealRow({
       <details>
         <summary>Copier, déplacer ou supprimer</summary>
         <div className="w-row">
-          <button onClick={() => copy(false)}>
+          <button onClick={() => copy(!!m.actual.length)}>
             <Plus />
-            Copier le prévu
+            Copier le repas
           </button>
-          {!!m.actual.length && <button onClick={() => copy(true)}>Copier le réel</button>}
+          {!!m.actual.length && composition(data, m.plan) !== composition(data, m.actual) && (
+            <button onClick={() => copy(false)}>Copier les quantités initiales</button>
+          )}
         </div>
         {m.status === 'planned' && (
           <form

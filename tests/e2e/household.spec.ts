@@ -25,28 +25,28 @@ const camillePlan = 'Riz 80 g · Tofu 120 g · Huile 10 g'
 async function checkDinner(page: Page, plan: string, actual?: string) {
   const row = dinner(page)
   await expect(row).toHaveCount(1)
-  await expect(row.getByText(`Prévu : ${plan}`, { exact: true })).toBeVisible()
+  await expect(row.getByText(actual ?? plan, { exact: true })).toHaveCount(1)
   await expect(row.getByText(actual ? 'Consommé' : 'Prévu', { exact: true })).toBeVisible()
-  if (actual) await expect(row.getByText(`Réel : ${actual}`, { exact: true })).toBeVisible()
-  else await expect(row.getByText(/^Réel :/)).toHaveCount(0)
+  await expect(row.getByText(/^(Prévu|Réel) :/)).toHaveCount(0)
 }
 
-async function energy(page: Page, actual: string, remaining: string, projection: string) {
+async function energy(page: Page, planned: string, actual: string, remaining: string, projection: string) {
   const row = page
     .getByTestId('daily-summary')
     .getByRole('row')
     .filter({ has: page.getByRole('rowheader', { name: /^Énergie/ }) })
-  await expect(row.getByRole('cell')).toHaveText([actual, remaining, projection])
+  await expect(row.getByRole('cell')).toHaveText([planned, actual, remaining, projection])
 }
 
 async function adjustRice(page: Page, before: string, after: string) {
   const row = dinner(page)
-  await row.getByRole('button', { name: 'Ajuster le réel' }).click()
+  await row.getByRole('button', { name: 'Modifier les quantités' }).click()
   const rice = row.getByLabel('Quantité de Riz', { exact: true })
   await expect(rice).toHaveValue(before)
   await rice.fill(after)
-  await row.getByRole('button', { name: 'Enregistrer le réel' }).click()
-  await expect(page.getByRole('status')).toContainText('Réel mis à jour.')
+  await expect(row.getByRole('button', { name: 'Marquer comme consommé' })).toHaveCount(0)
+  await row.getByRole('button', { name: /^Enregistrer( comme consommé)?$/ }).click()
+  await expect(page.getByRole('status')).toContainText('Repas mis à jour.')
 }
 
 async function shopping(page: Page, amounts: Record<string, string>, original = false) {
@@ -112,10 +112,10 @@ test('T03 – dîner favori partagé, réalisés et courses indépendants', asyn
     expect(elapsed, 'Temps automatisé du clic Ajouter à la portion enregistrée (ms)').toBeLessThan(30_000)
   })
   const alexUrl = page.url()
-  await energy(page, '—', '690', '690')
+  await energy(page, '690', '—', '690', '690')
   await selectProfile(page, 'Camille')
   await checkDinner(page, camillePlan)
-  await energy(page, '—', '538', '538')
+  await energy(page, '538', '—', '538', '538')
 
   const all = {
     'Riz · cru': '200 g',
@@ -137,7 +137,7 @@ test('T03 – dîner favori partagé, réalisés et courses indépendants', asyn
   await checkDinner(page, alexPlan)
   await adjustRice(page, '120', '100')
   await checkDinner(page, alexPlan, 'Riz 100 g · Poulet 150 g · Huile 10 g')
-  await energy(page, '620', '—', '620')
+  await energy(page, '690', '620', '—', '620')
   await shopping(page, { 'Riz · cru': '80 g', 'Tofu · égoutté': '120 g', 'Huile · tel que vendu': '10 g' })
   await page.goto(alexUrl)
   await selectProfile(page, 'Camille')
@@ -145,13 +145,13 @@ test('T03 – dîner favori partagé, réalisés et courses indépendants', asyn
   await checkDinner(page, camillePlan)
   await adjustRice(page, '80', '60')
   await checkDinner(page, camillePlan, 'Riz 60 g · Tofu 120 g · Huile 10 g')
-  await energy(page, '468', '—', '468')
+  await energy(page, '538', '468', '—', '468')
 
   await page.reload()
   await checkDinner(page, camillePlan, 'Riz 60 g · Tofu 120 g · Huile 10 g')
   await adjustRice(page, '60', '50')
   await checkDinner(page, camillePlan, 'Riz 50 g · Tofu 120 g · Huile 10 g')
-  await energy(page, '433', '—', '433')
+  await energy(page, '538', '433', '—', '433')
   await shopping(page, {})
   await shopping(page, all, true)
 
@@ -164,10 +164,10 @@ test('T03 – dîner favori partagé, réalisés et courses indépendants', asyn
   await page.reload()
   await expect(profileHeading(page, 'Camille')).toBeVisible()
   await expect(dinner(page)).toHaveCount(0)
-  await energy(page, '—', '—', '—')
+  await energy(page, '—', '—', '—', '—')
   await selectProfile(page, 'Alex')
   await checkDinner(page, alexPlan, 'Riz 100 g · Poulet 150 g · Huile 10 g')
-  await energy(page, '620', '—', '620')
+  await energy(page, '690', '620', '—', '620')
   await shopping(page, {})
   await shopping(
     page,

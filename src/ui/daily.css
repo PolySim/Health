@@ -97,8 +97,7 @@
   & .daily-periods p:first-child strong {
     color: var(--accent);
   }
-  & .daily-periods span,
-  & .daily-scores th button {
+  & .daily-periods span {
     font:
       400 1.05rem/1.35 Georgia,
       serif;
@@ -137,12 +136,17 @@
   & .daily-ledger thead th:first-child {
     width: 31%;
   }
+  & .daily-totals .daily-ledger {
+    table-layout: auto;
+  }
+  & .daily-totals .daily-ledger thead th:first-child {
+    width: 25%;
+  }
   & .daily-ledger small {
     font-weight: 400;
   }
   & .daily-totals td:last-child,
-  & .daily-suggestions td:nth-child(3),
-  & .daily-scores tr:has([aria-current='date']) {
+  & .daily-suggestions td:nth-child(3) {
     background: var(--tint);
     color: var(--accent);
     font-weight: 700;
@@ -152,21 +156,53 @@
     font-weight: 700;
   }
   & .daily-scores tbody :is(th, td) {
-    padding-block: 3px;
+    padding: 5px 6px;
+    font-weight: 450;
   }
   & .daily-scores th button {
-    padding-inline: 4px;
+    padding: 4px 6px;
     justify-content: start;
+    text-align: left;
+    color: var(--ink);
+  }
+  & .daily-scores th button:hover {
     text-decoration: underline;
-    text-decoration-thickness: 1px;
-    text-underline-offset: 4px;
+    text-underline-offset: 3px;
+  }
+  & .daily-scores tr:has([aria-current='date']) {
+    background: #f3f6f1;
+  }
+  & .daily-scores button[aria-current='date'] {
+    color: var(--accent);
+    font-weight: 750;
+  }
+  & .daily-scores tbody td:nth-child(2) {
+    color: var(--muted);
   }
   & .daily-scores :is(th, td):last-child {
     text-align: right;
+    color: var(--ink);
   }
-  & .daily-scores meter {
+  & .daily-coverage {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    white-space: nowrap;
+    font-weight: 600;
+  }
+  & .daily-coverage > span {
+    flex: 1;
+    height: 5px;
+    border-radius: 4px;
+    overflow: hidden;
+    background: var(--line);
+  }
+  & .daily-coverage > span > span {
     display: block;
-    accent-color: var(--accent);
+    height: 100%;
+    background: var(--accent);
+    border-radius: inherit;
   }
   & .daily-trends th:nth-child(2) {
     width: 34%;
@@ -241,6 +277,12 @@
       font-size: 0.75rem;
       font-weight: 500;
       color: var(--muted);
+    }
+    &.daily-ledger:where(.daily-totals *) tbody tr {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    &.daily-ledger:where(.daily-totals *) td::before {
+      min-height: 0;
     }
     &.daily-trends tbody tr {
       grid-template-columns: 40% 19% 41%;
