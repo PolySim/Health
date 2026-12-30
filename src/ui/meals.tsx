@@ -12,7 +12,17 @@ import {
   type Profile,
   type Workspace,
 } from '../contracts'
-import { amount, composition, decimal, fmt, numeric, submit, title, type Run } from './common'
+import {
+  amount,
+  composition,
+  decimal,
+  displayQuantity,
+  fmt,
+  numeric,
+  submit,
+  title,
+  type Run,
+} from './common'
 import { portionGrams, portionsFromGrams, practicalPortion } from '../food-portions'
 
 export function MealName({
@@ -524,9 +534,7 @@ export function Planner({ data, profile, date, run, finish, source, actual }: Se
             {combined(draft).map((line) => (
               <li key={line.ref + line.unit}>
                 <span>{title(data, line) ?? 'Référence indisponible'}</span>
-                <strong>
-                  {fmt(line.quantity)} {line.unit}
-                </strong>
+                <strong>{displayQuantity(data, line)}</strong>
               </li>
             ))}
           </ul>
@@ -691,9 +699,7 @@ export function Ingredients({ data, lines }: { data: Workspace; lines: Meal['pla
       {lines.map((line, index) => (
         <li key={index}>
           <span>{title(data, line) ?? 'Référence indisponible'}</span>{' '}
-          <span>
-            {fmt(line.quantity)} {line.unit}
-          </span>
+          <span>{displayQuantity(data, line)}</span>
         </li>
       ))}
     </ul>

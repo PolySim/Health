@@ -1,5 +1,7 @@
 import type { FormEvent, ReactNode } from 'react'
 import type { Command, Feedback, Line, Nutrient, Total, View, Workspace } from '../contracts'
+import { practicalPortion } from '../food-portions'
+import Decimal from 'decimal.js'
 
 export type Props = {
   data: Workspace
@@ -64,9 +66,25 @@ export function title(data: Workspace, l: Line) {
     ? data.recipes.find((r) => r.id === l.ref)?.name
     : data.foods.find((f) => f.id === l.ref)?.name
 }
+export function displayQuantity(data: Workspace, line: Line) {
+  const food =
+    line.kind === 'food' && line.unit === 'g' ? data.foods.find((f) => f.id === line.ref) : undefined
+  const supported =
+    food &&
+    ['Huile d’olive vierge extra', 'Huile de tournesol', 'Prince goût chocolat – LU'].includes(food.name)
+  const portion = supported && practicalPortion(food)
+  const mass = `${fmt(line.quantity, 9)} ${line.unit}`
+  if (!portion) return mass
+  const count = new Decimal(line.quantity).div(portion.grams)
+  const rounded = count.toDecimalPlaces(2)
+  if (rounded.isZero()) return mass
+  const approx = !rounded.mul(portion.grams).eq(line.quantity)
+  const label = portion.label === 'biscuit' && rounded.gt(1) ? 'biscuits' : portion.label
+  return `${approx ? '≈ ' : ''}${fmt(rounded.toFixed(), 2)} ${label} (${mass})`
+}
 export function composition(data: Workspace, lines: Line[]) {
   return lines
-    .map((l) => `${title(data, l) ?? 'Référence indisponible'} ${fmt(l.quantity)} ${l.unit}`)
+    .map((l) => `${title(data, l) ?? 'Référence indisponible'} ${displayQuantity(data, l)}`)
     .join(' · ')
 }
 export const numeric = {

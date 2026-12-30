@@ -29,6 +29,9 @@ test('Portions pratiques : de la bibliothèque aux grammes à préparer et à l�
     for (const [name, aisle, kcal, state = 'Cru'] of [
       [egg, 'Œufs', '140'],
       [rice, 'Épicerie', '350'],
+      ['Huile d’olive vierge extra', 'Épicerie', '899', 'Tel que vendu'],
+      ['Huile de tournesol', 'Épicerie', '900', 'Tel que vendu'],
+      ['Prince goût chocolat – LU', 'Biscuits', '465', 'Tel que vendu'],
       ['Carotte', 'Légumes', '30.2'],
       ['Psyllium blond téguments – Priméal', 'Épicerie', '189', 'Tel que vendu'],
       ...Array.from({ length: 4 }, (_, index) => [`Aliment fictif ${index}`, 'Épicerie', '100'] as const),
@@ -73,6 +76,18 @@ test('Portions pratiques : de la bibliothèque aux grammes à préparer et à l�
         .getByRole('listitem')
         .filter({ has: page.getByText(name, { exact: true }) })
         .getByText(`${grams} g`, { exact: true })
+
+    for (const [name, label, quantity, summary] of [
+      ['Huile d’olive vierge extra', 'c. à soupe', '1', '1 c. à soupe (13,7 g)'],
+      ['Huile de tournesol', 'c. à soupe', '0,5', '0,5 c. à soupe (6,9 g)'],
+      ['Prince goût chocolat – LU', 'biscuit', '2', '2 biscuits (40 g)'],
+    ] as const) {
+      await chooseOption(page, add, `${name} (Tel que vendu)`)
+      await expect(combobox(page, `Unité de ${name}`)).toHaveText(label)
+      await page.getByLabel(`Quantité de ${name}`, { exact: true }).fill(quantity)
+      await expect(preparation.getByRole('listitem').filter({ hasText: name })).toContainText(summary)
+      await page.getByRole('button', { name: `Retirer ${name}`, exact: true }).click()
+    }
 
     await chooseOption(page, add, 'Carotte (Cru)')
     await expect(combobox(page, 'Unité de Carotte')).toHaveText('carotte')

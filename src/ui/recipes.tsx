@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
 import { nutrients, type Line, type Recipe, type Workspace } from '../contracts'
 import { calculate } from '../nutrition'
-import { decimal, fmt, labels, numeric, submit, title, unit, type Run } from './common'
+import { decimal, displayQuantity, fmt, labels, numeric, submit, title, unit, type Run } from './common'
 import { LibraryPhoto } from './library-media'
 import { clean, Lines, MealName, valid } from './meals'
 
@@ -93,9 +93,7 @@ function RecipeDetails({ recipe, data }: { recipe: Recipe; data: Workspace }) {
           {recipe.lines.map((line, index) => (
             <li key={index}>
               <span>{title(data, line) ?? 'Référence indisponible'}</span>
-              <strong>
-                {fmt(line.quantity, 9)} {line.unit}
-              </strong>
+              <strong>{displayQuantity(data, line)}</strong>
             </li>
           ))}
         </ul>
