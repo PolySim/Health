@@ -26,18 +26,20 @@ test('Portions pratiques : de la bibliothèque aux grammes à préparer et à l�
     const newFood = page.getByText('Nouvel aliment', { exact: true })
     await newFood.click()
     const form = newFood.locator('..').locator('form')
-    for (const [name, aisle, kcal] of [
+    for (const [name, aisle, kcal, state = 'Cru'] of [
       [egg, 'Œufs', '140'],
       [rice, 'Épicerie', '350'],
-      ...Array.from({ length: 6 }, (_, index) => [`Aliment fictif ${index}`, 'Épicerie', '100'] as const),
+      ['Carotte', 'Légumes', '30.2'],
+      ['Psyllium blond téguments – Priméal', 'Épicerie', '189', 'Tel que vendu'],
+      ...Array.from({ length: 4 }, (_, index) => [`Aliment fictif ${index}`, 'Épicerie', '100'] as const),
     ] as const) {
       await form.getByLabel('Nom', { exact: true }).fill(name)
       await form.getByLabel('Rayon', { exact: true }).fill(aisle)
-      await form.getByLabel('État', { exact: true }).fill('Cru')
+      await form.getByLabel('État', { exact: true }).fill(state)
       await expect(combobox(form, 'Composition pour')).toHaveText('100 g')
       await form.getByLabel('Énergie (kcal)', { exact: true }).fill(kcal)
       await form.getByRole('button', { name: 'Créer l’aliment', exact: true }).click()
-      await expect(page.getByText(`${name} · Cru`, { exact: true })).toBeVisible()
+      await expect(page.getByText(`${name} · ${state}`, { exact: true })).toBeVisible()
       await expect(form.getByLabel('Nom', { exact: true })).toHaveValue('')
     }
 
@@ -71,6 +73,18 @@ test('Portions pratiques : de la bibliothèque aux grammes à préparer et à l�
         .getByRole('listitem')
         .filter({ has: page.getByText(name, { exact: true }) })
         .getByText(`${grams} g`, { exact: true })
+
+    await chooseOption(page, add, 'Carotte (Cru)')
+    await expect(combobox(page, 'Unité de Carotte')).toHaveText('carotte')
+    await page.getByLabel('Quantité de Carotte', { exact: true }).fill('3')
+    await expect(prepared('Carotte', '183')).toBeVisible()
+    const psyllium = 'Psyllium blond téguments – Priméal'
+    await chooseOption(page, add, `${psyllium} (Tel que vendu)`)
+    await expect(combobox(page, `Unité de ${psyllium}`)).toHaveText('c. à soupe')
+    await page.getByLabel(`Quantité de ${psyllium}`, { exact: true }).fill('0,5')
+    await expect(prepared(psyllium, '2,5')).toBeVisible()
+    await page.getByRole('button', { name: `Retirer ${psyllium}`, exact: true }).click()
+    await page.getByRole('button', { name: 'Retirer Carotte', exact: true }).click()
 
     await add.click()
     const search = page.getByRole('searchbox', { name: 'Filtrer les options' })
