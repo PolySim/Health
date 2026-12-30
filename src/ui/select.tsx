@@ -27,7 +27,8 @@ type Props = {
   'aria-label'?: string
   'aria-labelledby'?: string
 }
-const normalize = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
+const normalize = (s: string) =>
+  s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replaceAll('œ', 'oe').replaceAll('æ', 'ae')
 
 export function Select({
   children,

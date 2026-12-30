@@ -29,6 +29,7 @@ test('Portions pratiques : de la bibliothèque aux grammes à préparer et à l�
     for (const [name, aisle, kcal] of [
       [egg, 'Œufs', '140'],
       [rice, 'Épicerie', '350'],
+      ...Array.from({ length: 6 }, (_, index) => [`Aliment fictif ${index}`, 'Épicerie', '100'] as const),
     ] as const) {
       await form.getByLabel('Nom', { exact: true }).fill(name)
       await form.getByLabel('Rayon', { exact: true }).fill(aisle)
@@ -71,7 +72,16 @@ test('Portions pratiques : de la bibliothèque aux grammes à préparer et à l�
         .filter({ has: page.getByText(name, { exact: true }) })
         .getByText(`${grams} g`, { exact: true })
 
-    await chooseOption(page, add, `${egg} (Cru)`)
+    await add.click()
+    const search = page.getByRole('searchbox', { name: 'Filtrer les options' })
+    await search.fill('oeu')
+    await expect(page.getByRole('option', { name: `${egg} (Cru)`, exact: true })).toBeVisible()
+    await search.fill('ŒU')
+    await expect(page.getByRole('option', { name: `${egg} (Cru)`, exact: true })).toBeVisible()
+    await search.fill('introuvable')
+    await expect(page.getByText('Aucun résultat', { exact: true })).toBeVisible()
+    await search.fill('oeu')
+    await search.press('Enter')
     await expect(combobox(page, `Unité de ${egg}`)).toHaveText('œuf')
     await page.getByLabel(`Quantité de ${egg}`, { exact: true }).fill('2')
     await expect(prepared(egg, '100')).toBeVisible()
@@ -91,7 +101,7 @@ test('Portions pratiques : de la bibliothèque aux grammes à préparer et à l�
     if (process.env.CADENCE_VISUAL_EVIDENCE === 'true')
       await page.screenshot({ path: info.outputPath('saisie-par-portion.png'), fullPage: true })
 
-    await riceUnit.press('Enter')
+    await riceUnit.click()
     const units = page.getByRole('listbox', { name: `Unité de ${rice}`, exact: true })
     await expect(units.getByRole('option', { name: 'g', exact: true })).toBeVisible()
     await riceUnit.press('ArrowDown')
