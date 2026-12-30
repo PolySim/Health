@@ -53,6 +53,9 @@ const portions = new Map<string, Portion>([
   ],
   ['Yaourt Velouté Fruix – Danone, fruits panachés|Tel que vendu', { grams: 125, label: 'pot' }],
   ['Nutella – Ferrero|Tel que vendu', { grams: 15, label: 'portion' }],
+  ['Huile d’olive vierge extra|Tel que vendu', { grams: 13.7, label: 'c. à soupe' }],
+  ['Huile de tournesol|Tel que vendu', { grams: 13.8, label: 'c. à soupe' }],
+  ['Prince goût chocolat – LU|Tel que vendu', { grams: 20, label: 'biscuit' }],
   ['Coulis de tomate nature (Passata Mutti)|Tel que vendu', { grams: 50, label: 'portion' }],
   ['Double concentré de tomate – Mutti|Tel que vendu', { grams: 16, label: 'c. à soupe' }],
 ])
