@@ -30,7 +30,7 @@ test('T07 aliment – réviser puis archiver sans réécrire un dîner clôturé
     .filter({
       has: page.getByRole('rowheader', { name: /^Énergie/ }),
     })
-    .locator('[data-label="Consommé"]')
+    .getByRole('cell', { name: /kcal consommées/ })
   await expect(energy).toHaveText('690')
 
   await go(page, 'Bibliothèque')
@@ -82,5 +82,9 @@ test('T07 aliment – réviser puis archiver sans réécrire un dîner clôturé
   await page.goto(closedDay)
   await expect(page.getByRole('button', { name: 'Rouvrir la journée' })).toBeVisible()
   await expect(energy).toHaveText('690')
-  await expect(page.getByText('Riz 120 g · Poulet 150 g · Huile 10 g', { exact: true })).toBeVisible()
+  await expect(page.getByRole('article').getByRole('listitem')).toHaveText([
+    'Riz 120 g',
+    'Poulet 150 g',
+    'Huile 10 g',
+  ])
 })

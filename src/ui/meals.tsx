@@ -1,7 +1,7 @@
 import { Select, Choice } from './select'
 import { DateField } from './date-field'
 import { useEffect, useId, useRef, useState } from 'react'
-import { Check, Plus, Trash2 } from 'lucide-react'
+import { Check, CookingPot, Plus, Trash2 } from 'lucide-react'
 import {
   inactiveCompositionRefs,
   lineRef,
@@ -648,53 +648,155 @@ export function Planner({ data, profile, date, run, finish, source, actual }: Se
 }
 
 const status = { planned: 'Prévu', done: 'Consommé', partial: 'Partiellement consommé', skipped: 'Ignoré' }
-export function MealRow({
-  meal: m,
+function DeclareLeftover({ meal, run }: { meal: Meal; run: Run }) {
+  return (
+    <details className="day-batch">
+      <summary aria-label="Déclarer un lot cuisiné" title="Déclarer un lot cuisiné">
+        <CookingPot aria-hidden="true" />
+        <span>Déclarer un lot cuisiné</span>
+      </summary>
+      <form
+        className="w-stack"
+        onSubmit={submit((get) => {
+          const preparedOn = get('preparedOn')
+          run({
+            type: 'declareLeftover',
+            id: meal.id,
+            version: meal.version,
+            parts: decimal(get('parts')),
+            ...(preparedOn ? { preparedOn } : {}),
+          })
+        })}
+      >
+        <p>Une part reprend la composition du réel ci-dessus. Indiquez uniquement les parts restantes.</p>
+        <div className="w-fields">
+          <label>
+            Parts restantes
+            <input name="parts" {...numeric} required />
+          </label>
+          <label>
+            Date de préparation (facultative)
+            <DateField name="preparedOn" />
+          </label>
+        </div>
+        <button>Déclarer le lot</button>
+      </form>
+    </details>
+  )
+}
+
+export function Ingredients({ data, lines }: { data: Workspace; lines: Meal['plan'] }) {
+  return (
+    <ul className="day-ingredients">
+      {lines.map((line, index) => (
+        <li key={index}>
+          <span>{title(data, line) ?? 'Référence indisponible'}</span>{' '}
+          <span>
+            {fmt(line.quantity)} {line.unit}
+          </span>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+export function DayMeal({
   data,
+  meal,
   run,
   copy,
 }: {
-  meal: Meal
   data: Workspace
   run: Run
-  copy: (actual: boolean) => void
+  meal: Meal
+  copy: (meal: Meal, actual: boolean) => void
 }) {
+  const actual = !!meal.actual.length
+  const items = actual ? meal.actual : meal.plan
+  const [lines, setLines] = useState(items)
   const [editing, setEditing] = useState(false)
-  const [lines, setLines] = useState(m.actual.length ? m.actual : m.plan)
-  const ref = { id: m.id, version: m.version }
-  const record = (state: Meal['status'], items: Line[]) =>
-    run({ type: 'actual', ...ref, status: state, lines: clean(items) }, () => setEditing(false))
+  const planned = meal.status === 'planned'
+  const ref = { id: meal.id, version: meal.version }
+  const record = (status: Meal['status'], entries: Meal['plan']) =>
+    run({ type: 'actual', ...ref, status, lines: clean(entries) }, () => setEditing(false))
   return (
-    <article className="w-entry w-stack w-meal">
+    <article className="w-entry w-stack w-meal daily-meal" data-state={meal.status}>
       <div className="w-row">
-        <time dateTime={`${m.date}T${m.time}`}>{m.time.slice(0, 5)}</time>
-        <h3>{m.name}</h3>
-        <span>{status[m.status]}</span>
+        <time dateTime={`${meal.date}T${meal.time}`}>{meal.time.slice(0, 5)}</time>
+        <h3>{meal.name}</h3>
+        <span>{status[meal.status]}</span>
       </div>
-      {!editing && <p>{composition(data, m.actual.length ? m.actual : m.plan)}</p>}
-      <div className="w-row">
-        {!editing && m.status === 'planned' && (
-          <button className="primary" onClick={() => record('done', m.plan)}>
-            <Check />
+      {!editing && <Ingredients data={data} lines={items} />}
+      <div className="w-row day-actions">
+        {!editing && planned && (
+          <button className="primary" onClick={() => record('done', meal.plan)}>
+            <Check aria-hidden="true" />
             Marquer comme consommé
           </button>
         )}
         <button
+          className="quiet"
           aria-expanded={editing}
           onClick={() => {
-            if (editing) setLines(m.actual.length ? m.actual : m.plan)
+            if (editing) setLines(items)
             setEditing(!editing)
           }}
         >
           {editing ? 'Annuler' : 'Modifier les quantités'}
         </button>
+        {!editing && (
+          <div className="w-row day-secondary">
+            <details>
+              <summary>Copier, déplacer ou supprimer</summary>
+              <div className="w-row">
+                <button onClick={() => copy(meal, actual)}>
+                  <Plus />
+                  Copier le repas
+                </button>
+                {actual && composition(data, meal.plan) !== composition(data, meal.actual) && (
+                  <button onClick={() => copy(meal, false)}>Copier les quantités initiales</button>
+                )}
+              </div>
+              {planned && (
+                <form
+                  className="entry-reschedule"
+                  onSubmit={submit((get) =>
+                    run({ type: 'reschedule', ...ref, date: get('date'), time: get('time') }),
+                  )}
+                >
+                  <label>
+                    Nouvelle date
+                    <DateField required name="date" defaultValue={meal.date} />
+                  </label>
+                  <label>
+                    Heure
+                    <input name="time" required type="time" defaultValue={meal.time} />
+                  </label>
+                  <button>Déplacer</button>
+                </form>
+              )}
+              <button
+                className="danger"
+                onClick={() => {
+                  if (window.confirm(`Supprimer uniquement cette portion de ${meal.name} ?`))
+                    run({ type: 'deleteMeal', ...ref })
+                }}
+              >
+                Supprimer cette portion
+              </button>
+            </details>
+            {actual && !data.leftovers.some((batch) => batch.sourceMealId === meal.id) && (
+              <DeclareLeftover meal={meal} run={run} />
+            )}
+          </div>
+        )}
       </div>
       {editing && (
         <div className="w-stack">
           <Lines data={data} lines={lines} change={setLines} />
           <div className="w-row">
             <button className="primary" disabled={!valid(lines)} onClick={() => record('done', lines)}>
-              {m.status === 'done' ? 'Enregistrer' : 'Enregistrer comme consommé'}
+              {meal.status === 'done' ? 'Enregistrer' : 'Enregistrer comme consommé'}
             </button>
             <button disabled={!valid(lines)} onClick={() => record('partial', lines)}>
               Partiellement consommé
@@ -703,45 +805,6 @@ export function MealRow({
           </div>
         </div>
       )}
-      <details>
-        <summary>Copier, déplacer ou supprimer</summary>
-        <div className="w-row">
-          <button onClick={() => copy(!!m.actual.length)}>
-            <Plus />
-            Copier le repas
-          </button>
-          {!!m.actual.length && composition(data, m.plan) !== composition(data, m.actual) && (
-            <button onClick={() => copy(false)}>Copier les quantités initiales</button>
-          )}
-        </div>
-        {m.status === 'planned' && (
-          <form
-            className="entry-reschedule"
-            onSubmit={submit((get) =>
-              run({ type: 'reschedule', ...ref, date: get('date'), time: get('time') }),
-            )}
-          >
-            <label>
-              Nouvelle date
-              <DateField required name="date" defaultValue={m.date} />
-            </label>
-            <label>
-              Heure
-              <input name="time" required type="time" defaultValue={m.time} />
-            </label>
-            <button>Déplacer</button>
-          </form>
-        )}
-        <button
-          className="danger"
-          onClick={() => {
-            if (window.confirm(`Supprimer uniquement cette portion de ${m.name} ?`))
-              run({ type: 'deleteMeal', ...ref })
-          }}
-        >
-          Supprimer cette portion
-        </button>
-      </details>
     </article>
   )
 }

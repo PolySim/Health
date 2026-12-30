@@ -25,7 +25,7 @@ const camillePlan = 'Riz 80 g · Tofu 120 g · Huile 10 g'
 async function checkDinner(page: Page, plan: string, actual?: string) {
   const row = dinner(page)
   await expect(row).toHaveCount(1)
-  await expect(row.getByText(actual ?? plan, { exact: true })).toHaveCount(1)
+  await expect(row.getByRole('listitem')).toHaveText((actual ?? plan).split(' · '))
   await expect(row.getByText(actual ? 'Consommé' : 'Prévu', { exact: true })).toBeVisible()
   await expect(row.getByText(/^(Prévu|Réel) :/)).toHaveCount(0)
 }
@@ -35,7 +35,10 @@ async function energy(page: Page, actual: string) {
     .getByTestId('daily-summary')
     .getByRole('row')
     .filter({ has: page.getByRole('rowheader', { name: /^Énergie/ }) })
-  await expect(row.getByRole('cell')).toHaveText([actual, 'Sans cible'])
+  await expect(row.getByRole('cell')).toHaveText([
+    actual === '—' ? 'Énergie non renseignée' : actual,
+    'Sans cible',
+  ])
 }
 
 async function adjustRice(page: Page, before: string, after: string) {
@@ -157,7 +160,15 @@ test('T03 – dîner favori partagé, réalisés et courses indépendants', asyn
 
   await page.goto(camilleUrl)
   await checkDinner(page, camillePlan, 'Riz 50 g · Tofu 120 g · Huile 10 g')
-  await dinner(page).getByText('Copier, déplacer ou supprimer', { exact: true }).click()
+  const actions = dinner(page).getByText('Copier, déplacer ou supprimer', { exact: true })
+  await actions.focus()
+  await page.keyboard.press('Enter')
+  await page.keyboard.press('Tab')
+  await expect(dinner(page).getByRole('button', { name: 'Copier le repas' })).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(actions).toBeFocused()
+  await expect(dinner(page).getByRole('button', { name: 'Copier le repas' })).toBeHidden()
+  await actions.click()
   page.once('dialog', (dialog) => dialog.accept())
   await dinner(page).getByRole('button', { name: 'Supprimer cette portion' }).click()
   await expect(page.getByRole('status')).toContainText('Portion supprimée.')
@@ -190,6 +201,7 @@ test('T02 – volumes d’eau isolés par profil dans deux onglets', async ({ pa
 
   await page.getByRole('button', { name: '+ 250 ml', exact: true }).click()
   await expect(water(page)).toHaveText('250 ml')
+  await expect(page.getByText('250 ml', { exact: true })).toHaveCount(1)
   await other.getByRole('button', { name: '+ 500 ml', exact: true }).click()
   await expect(water(other)).toHaveText('500 ml')
   await Promise.all([page.reload(), other.reload()])

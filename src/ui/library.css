@@ -2,8 +2,11 @@
   display: flex;
   flex-wrap: wrap;
   gap: 0 4px;
-  margin-top: 4px;
+  margin-top: 10px;
 
+  & button:focus-visible {
+    outline-offset: -3px;
+  }
   & button.quiet {
     min-height: 44px;
     padding-inline: 8px;

@@ -34,7 +34,6 @@ import {
 import { projectionWithPortion, targetGap, type TargetGap } from '../nutrition'
 import {
   amount,
-  composition,
   decimal,
   fmt,
   labels,
@@ -47,7 +46,7 @@ import {
   unit,
   type Run,
 } from './common'
-import { MealRow } from './meals'
+import { DayMeal, Ingredients } from './meals'
 
 type Context = {
   data: Workspace
@@ -185,38 +184,17 @@ function LeftoverPlanner({ data, profile, view, run }: Context) {
   )
 }
 
-function DeclareLeftover({ meal, run }: { meal: Meal; run: Run }) {
-  return (
-    <details className="w-entry">
-      <summary>Déclarer un lot cuisiné</summary>
-      <form
-        className="w-stack"
-        onSubmit={submit((get) => {
-          const preparedOn = get('preparedOn')
-          run({
-            type: 'declareLeftover',
-            id: meal.id,
-            version: meal.version,
-            parts: decimal(get('parts')),
-            ...(preparedOn ? { preparedOn } : {}),
-          })
-        })}
-      >
-        <p>Une part reprend la composition du réel ci-dessus. Indiquez uniquement les parts restantes.</p>
-        <div className="w-fields">
-          <label>
-            Parts restantes
-            <input name="parts" {...numeric} required />
-          </label>
-          <label>
-            Date de préparation (facultative)
-            <DateField name="preparedOn" />
-          </label>
-        </div>
-        <button>Déclarer le lot</button>
-      </form>
-    </details>
+function closeDayDetails(event: KeyboardEvent<HTMLDivElement>) {
+  if (event.key !== 'Escape' || event.defaultPrevented || !(event.target instanceof HTMLElement)) return
+  const details = event.target.closest('details[open]')
+  if (
+    !(details instanceof HTMLDetailsElement) ||
+    !event.currentTarget.contains(details) ||
+    event.target.closest('dialog, [role="dialog"]')
   )
+    return
+  details.open = false
+  details.querySelector('summary')?.focus()
 }
 
 const leftoverStatus = {
@@ -240,19 +218,19 @@ function LeftoverMeal({
   const planned = meal.status === 'planned'
   const record = (parts: string) => run({ type: 'consumeLeftover', ...ref, parts })
   return (
-    <article className="w-entry w-stack">
+    <article className="w-entry w-stack daily-meal" data-state={meal.status}>
       <div className="w-row">
-        <time>{meal.time}</time>
+        <time dateTime={`${meal.date}T${meal.time}`}>{meal.time.slice(0, 5)}</time>
         <h3>{meal.name}</h3>
         <span>{leftoverStatus[meal.status]}</span>
       </div>
-      <p>
-        Prévu : {partsLabel(leftover.parts)} · {composition(data, meal.plan)}
-      </p>
+      <p>Prévu : {partsLabel(leftover.parts)}</p>
+      <Ingredients data={data} lines={meal.plan} />
       {!!meal.actual.length && (
-        <p>
-          Réel : {partsLabel(leftover.consumedParts)} · {composition(data, meal.actual)}
-        </p>
+        <>
+          <p>Réel : {partsLabel(leftover.consumedParts)}</p>
+          <Ingredients data={data} lines={meal.actual} />
+        </>
       )}
       {!data.summary?.closed && (
         <>
@@ -317,6 +295,65 @@ function LeftoverMeal({
 
 const sessionStatus = { planned: 'Prévue', done: 'Réalisée', adapted: 'Adaptée', cancelled: 'Annulée' }
 
+function DayEnergy({ summary: s }: { summary: Summary }) {
+  const target = s.targets.kcal
+  const gap = targetGap(s, 'kcal')
+  const value = s.actual.values.kcal
+  const consumed = value == null ? 'Énergie non renseignée' : amount(s.actual, 'kcal')
+  const max = Number(target?.high ?? target?.low)
+  const min = Number(target?.low)
+  const known = value != null && !s.actual.incomplete.includes('kcal')
+  return (
+    <section className="day-energy" data-testid="daily-summary">
+      <div role="table" aria-label="Énergie du jour">
+        <div role="row" data-gap={gap.kind}>
+          <div role="rowheader">Énergie {target && <span> · Cible : {targetText('kcal', target)}</span>}</div>
+          <div role="cell" aria-label={value == null ? undefined : `${consumed} kcal consommées`}>
+            {value == null && gap.kind === 'missing' ? '—' : consumed}
+          </div>
+          <div role="cell">{gapText(gap, 'kcal')}</div>
+        </div>
+      </div>
+      {known && max > 0 && (
+        <div className="day-track" aria-hidden="true">
+          <span style={{ width: `${Math.min(100, (100 * Number(value)) / max)}%` }} />
+          {min > 0 && min < max && <i style={{ left: `${(100 * min) / max}%` }} />}
+        </div>
+      )}
+    </section>
+  )
+}
+
+function DayMacros({ summary: s }: { summary: Summary }) {
+  return (
+    <section className="day-macros">
+      <h2 id="apports" tabIndex={-1}>
+        Apports du jour
+      </h2>
+      <dl>
+        {nutrients
+          .filter((n) => n !== 'water' && n !== 'kcal')
+          .map((n) => {
+            const target = s.targets[n]
+            const gap = targetGap(s, n)
+            return (
+              <div key={n} data-gap={gap.kind}>
+                <dt>{labels[n]}</dt>
+                <dd>{s.actual.values[n] == null ? '—' : `${fmt(s.actual.values[n], 1)} g`}</dd>
+                {target && <dd>Cible : {targetText(n, target)}</dd>}
+                <dd>
+                  {gap.kind === 'unset' && s.actual.values[n] != null && s.actual.incomplete.includes(n)
+                    ? 'Apport partiel'
+                    : gapText(gap, n)}
+                </dd>
+              </div>
+            )
+          })}
+      </dl>
+    </section>
+  )
+}
+
 export function Day({
   data,
   profile,
@@ -336,7 +373,8 @@ export function Day({
     run({ type: 'water', profileId, date, ml })
   }
   return (
-    <div className="w-split daily-sheet">
+    <div className="w-split daily-sheet day-view" onKeyDown={closeDayDetails}>
+      {s ? <DayEnergy summary={s} /> : <p className="day-energy">Pas encore de bilan pour cette date.</p>}
       <section className="w-stack daily-log">
         <div className="w-shortcuts">
           {s && <a href="#apports">Apports du jour</a>}
@@ -372,12 +410,7 @@ export function Day({
           return m.leftover ? (
             <LeftoverMeal key={key} data={data} meal={m} leftover={m.leftover} run={run} />
           ) : (
-            <div className="daily-meal" key={key}>
-              <MealRow data={data} meal={m} run={run} copy={(actual) => copy(m, actual)} />
-              {!!m.actual.length && !data.leftovers.some((batch) => batch.sourceMealId === m.id) && (
-                <DeclareLeftover meal={m} run={run} />
-              )}
-            </div>
+            <DayMeal key={key} data={data} meal={m} run={run} copy={copy} />
           )
         })}
         <div className="w-between daily-section">
@@ -401,7 +434,7 @@ export function Day({
         )}
       </section>
       <div className="w-stack daily-side">
-        {s ? <Totals summary={s} /> : <p>Pas encore de bilan pour cette date.</p>}
+        {s && <DayMacros summary={s} />}
         <section className="w-stack daily-section daily-water" tabIndex={-1} id="eau">
           <div className="w-between">
             <h2>
@@ -409,7 +442,12 @@ export function Day({
             </h2>
             <div aria-live="polite">
               <strong>{s?.water == null ? 'Non renseignée' : `${fmt(s.water)} ml`}</strong>
-              {s?.targets.water && <small>Cible : {targetText('water', s.targets.water)}</small>}
+              {s?.targets.water && (
+                <>
+                  <small>Cible : {targetText('water', s.targets.water)}</small>
+                  {s.water != null && <span>{gapText(targetGap(s, 'water'), 'water')}</span>}
+                </>
+              )}
             </div>
           </div>
           <div className="w-row">
