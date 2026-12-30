@@ -13,7 +13,7 @@ function privateBucket() {
     !R2_MEDIA_BUCKET ||
     !R2_MEDIA_ACCESS_KEY_ID ||
     !R2_MEDIA_SECRET_ACCESS_KEY ||
-    R2_MEDIA_BUCKET === process.env.R2_EXPORT_BUCKET ||
+    (R2_MEDIA_BUCKET === process.env.R2_EXPORT_BUCKET && process.env.R2_ALLOW_SHARED_BUCKET !== 'true') ||
     !/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(R2_MEDIA_BUCKET)
   ) {
     throw new Error('Stockage photo indisponible')
