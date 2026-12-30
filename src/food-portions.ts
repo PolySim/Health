@@ -2,7 +2,7 @@ import Decimal from 'decimal.js'
 import type { FoodFields } from './contracts'
 
 // Repères indicatifs pour le lot de base : partie comestible, dans l’état de la fiche.
-// Œuf cru sans coquille : USDA SR28, NDB 01123. Cuillères : USDA FDC 169641 et 170277.
+// Œuf cru sans coquille : USDA SR28, NDB 01123. Cuillères : USDA FDC 169641, 170277 et 170459.
 // Les portions ne sont pas des recommandations.
 type Portion = { grams: number; label: string }
 const portions = new Map<string, Portion>([
@@ -51,6 +51,7 @@ const portions = new Map<string, Portion>([
   ['Yaourt Velouté Fruix – Danone, fruits panachés|Tel que vendu', { grams: 125, label: 'pot' }],
   ['Nutella – Ferrero|Tel que vendu', { grams: 15, label: 'portion' }],
   ['Coulis de tomate nature (Passata Mutti)|Tel que vendu', { grams: 50, label: 'portion' }],
+  ['Double concentré de tomate – Mutti|Tel que vendu', { grams: 16, label: 'c. à soupe' }],
 ])
 
 export function practicalPortion(food: Pick<FoodFields, 'name' | 'state' | 'unit'>): Portion | undefined {
