@@ -1,0 +1,58 @@
+.workspace .lib-scan-search {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-width: 0;
+
+  & .lib-search {
+    flex: 1 1 15rem;
+    min-width: 0;
+  }
+  & button {
+    min-height: 44px;
+  }
+}
+.workspace .lib-tools:has(.lib-create [open]) .lib-scan-search {
+  grid-column: 1 / -1;
+}
+.workspace .lib-scanner {
+  margin: auto;
+  width: min(34rem, 94vw);
+  max-height: 92dvh;
+  border: none;
+  border-radius: 6px;
+  padding: 16px;
+  background: var(--paper);
+  color: var(--ink);
+
+  &::backdrop {
+    background: rgb(0 0 0 / 65%);
+  }
+  & .scanner-preview {
+    position: relative;
+    background: var(--ink);
+  }
+  & video {
+    display: block;
+    width: 100%;
+    height: min(55dvh, 23rem);
+    object-fit: contain;
+  }
+  & .scanner-preview::after {
+    content: '';
+    position: absolute;
+    inset: 50% 5% auto;
+    border-top: 2px solid var(--paper);
+    border-bottom: 1px solid var(--deep);
+  }
+  & p {
+    margin-block: 12px;
+  }
+  & .scanner-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    justify-content: end;
+  }
+}

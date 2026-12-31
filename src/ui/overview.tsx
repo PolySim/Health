@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { ArrowRightLeft, Droplets, Plus, Utensils } from 'lucide-react'
 import './agenda.css'
 import './daily.css'
+import { ConsumptionChart } from './trends'
 import {
   calendarBatchLimit,
   calendarRange,
@@ -1539,6 +1540,7 @@ export function Insights({ data, navigate, profile, view, run }: Context) {
     <div className="w-split daily-sheet">
       <section className="w-stack daily-report">
         <div className="w-shortcuts">
+          {analysis.consumption && <a href="#consommation">Évolution</a>}
           <a href="#apports">Apports du jour</a>
           {suggestions.kind !== 'closed' && <a href="#portions">Suggestions de portions</a>}
         </div>
@@ -1559,6 +1561,9 @@ export function Insights({ data, navigate, profile, view, run }: Context) {
               ),
           )}
         </div>
+        {analysis.consumption && (
+          <ConsumptionChart key={`${profile.id}:${view.date}`} days={analysis.consumption} to={view.date} />
+        )}
         <table className="w-insight-table daily-scores">
           <caption>Notes par journée</caption>
           <thead>

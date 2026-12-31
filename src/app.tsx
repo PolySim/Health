@@ -38,6 +38,7 @@ function parse(path: string, search: string): { page: string; view: View; retire
   const view: View = { date: civilDate(date) ? date : local }
   if (uuid.test(id)) view.profileId = id.toLowerCase()
   if (retired) return { page, view, retired }
+  if (page === 'insights') view.consumptionHistory = true
   if (page === 'calendar') {
     view.calendarMode = calendarModes.find((mode) => mode === params.get('vue')) ?? 'week'
     if (profiles.length || params.get('profils') === 'aucun') view.profileIds = profiles
@@ -109,6 +110,7 @@ export function App() {
         journal: [],
         shopping: [],
         insights: [],
+        analysis: null,
         summary: null,
       }
     },

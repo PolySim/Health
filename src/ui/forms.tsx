@@ -23,6 +23,8 @@ import { findCiqual } from '../functions'
 import { composition, decimal, fmt, labels, list, numeric, pretty, submit, unit, type Run } from './common'
 import { portionGrams, practicalPortion } from '../food-portions'
 import { LibraryPhoto } from './library-media'
+import { Scanner } from './scanner'
+import { barcodeKeys } from './scanner-decode'
 import { RecipeCard, RecipeForm } from './recipes'
 import { AssistedTargets } from './targets'
 
@@ -587,7 +589,7 @@ export function FoodForm({
         </label>
         <label>
           État
-          <input name="state" required placeholder="Cru, cuit…" defaultValue={version?.state} />
+          <input name="state" required placeholder="Cru, tel que vendu…" defaultValue={version?.state} />
         </label>
       </div>
       <label>
@@ -742,10 +744,12 @@ export function Library({ data, run }: { data: Workspace; run: Run }) {
   }
   const barcode = /^[0-9]{1,32}$/.test(search.trim()) ? search.trim() : null
   const active = data.foods.filter((f) => f.status === 'active')
-  const knownBarcode = barcode && active.some((f) => f.barcode === barcode)
-  const foods = active.filter(matchesFood)
-  const archived = data.foods.filter((f) => f.status === 'archived' && matchesFood(f))
-  if (knownBarcode) foods.sort((a, b) => Number(b.barcode === barcode) - Number(a.barcode === barcode))
+  const keys = barcode && barcodeKeys(barcode)
+  const exact = (f: FoodVersion) => !!(keys && f.barcode && keys.has(f.barcode))
+  const knownBarcode = barcode && data.foods.some((f) => f.status !== 'superseded' && exact(f))
+  const match = barcode && (knownBarcode || barcode.length >= 8) ? exact : matchesFood
+  const foods = active.filter(match)
+  const archived = data.foods.filter((f) => f.status === 'archived' && match(f))
   const inactive = inactiveCompositionRefs(data.foods, data.recipes)
   const recipes = data.recipes.filter((r) => !r.superseded && matches(r.name))
   const favorites = data.favorites.filter((f) => matches(f.name))
@@ -777,17 +781,32 @@ export function Library({ data, run }: { data: Workspace; run: Run }) {
         }}
       >
         <section className="lib-tools">
-          <label className="lib-search">
-            <Search aria-hidden="true" />
-            <span className="sr-only">Rechercher dans vos aliments, recettes et favoris</span>
-            <input
-              type="search"
-              ref={searchField}
-              placeholder="Nom, rayon ou code-barres"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
+          <div className="lib-scan-search">
+            <label className="lib-search">
+              <Search aria-hidden="true" />
+              <span className="sr-only">Rechercher dans vos aliments, recettes et favoris</span>
+              <input
+                type="search"
+                ref={searchField}
+                placeholder="Nom, rayon ou code-barres"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+              />
+            </label>
+            <Scanner
+              onCode={(code) => {
+                setSearch(code)
+                setCategory('Aliments')
+                if (foodForm.current) foodForm.current.open = false
+                requestAnimationFrame(() => searchField.current?.focus())
+              }}
+              manual={() => {
+                setCategory('Aliments')
+                searchField.current?.focus()
+                searchField.current?.select()
+              }}
             />
-          </label>
+          </div>
           <div className="lib-create">
             <details className="lib-editor" ref={foodForm} name="lib-create">
               <summary>
@@ -843,12 +862,16 @@ export function Library({ data, run }: { data: Workspace; run: Run }) {
             </div>
           )}
           <div className="lib-status">
-            <p role="status" className={resultCount ? 'sr-only' : undefined}>
-              {empty
-                ? 'Votre bibliothèque est vide.'
-                : !resultCount
-                  ? `Aucun résultat ${category === 'Tout' ? 'dans votre bibliothèque' : 'dans cette catégorie'}.`
-                  : `${resultCount} résultat${resultCount > 1 ? 's' : ''}`}
+            <p role="status" className={resultCount && !barcode ? 'sr-only' : undefined}>
+              {barcode && show('Aliments') && knownBarcode
+                ? `${counts.Aliments} aliment${counts.Aliments > 1 ? 's' : ''} avec ce code-barres${archived.length ? `, dont ${archived.length} en archive` : ''}.`
+                : barcode && show('Aliments') && !counts.Aliments
+                  ? 'Aucun aliment avec ce code-barres.'
+                  : empty
+                    ? 'Votre bibliothèque est vide.'
+                    : !resultCount
+                      ? `Aucun résultat ${category === 'Tout' ? 'dans votre bibliothèque' : 'dans cette catégorie'}.`
+                      : `${resultCount} résultat${resultCount > 1 ? 's' : ''}`}
             </p>
             {(search || category !== 'Tout') && (
               <button
@@ -903,7 +926,7 @@ export function Library({ data, run }: { data: Workspace; run: Run }) {
           {show('Aliments') &&
             foods.map((food) => <FoodCard key={`${food.id}:${food.version}`} food={food} run={run} />)}
           {show('Aliments') && !!archived.length && (
-            <details>
+            <details key={barcode ?? ''} open={!!knownBarcode}>
               <summary>Aliments archivés</summary>
               <FoodHeading title="Archives" />
               {archived.map((food) => (

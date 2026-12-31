@@ -1,0 +1,122 @@
+.workspace .daily-sheet .consumption {
+  display: grid;
+  gap: 12px;
+  padding-block: 12px 20px;
+  border-bottom: 1px solid var(--line);
+
+  & :is(.consumption-controls, .consumption-detail, .consumption-dates) {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  & .consumption-controls {
+    flex-wrap: wrap;
+  }
+  & .c-select {
+    flex: 1 1 11rem;
+  }
+  & [role='group'] {
+    display: flex;
+    flex: 1 1 12rem;
+    gap: 6px;
+    & button {
+      flex: 1;
+    }
+  }
+  & output {
+    text-align: center;
+    color: var(--muted);
+    & strong {
+      display: block;
+      color: var(--ink);
+      font-size: 1.125rem;
+    }
+  }
+  & :is(.consumption-scale, .consumption-key, .consumption-dates) {
+    color: var(--muted);
+    font-size: 0.875rem;
+  }
+  & .consumption-plot {
+    position: relative;
+    height: 9rem;
+    display: flex;
+    gap: 1px;
+    border-block: 1px solid var(--field);
+    background: linear-gradient(var(--line), var(--line)) center / 100% 1px no-repeat;
+    & span {
+      display: flex;
+      flex: 1;
+      align-items: end;
+      justify-content: center;
+    }
+    & [data-selected='true'] {
+      background: var(--tint);
+      outline: 1px solid var(--deep);
+      outline-offset: 1px;
+    }
+    & i {
+      width: 100%;
+      max-width: 20px;
+      min-height: 4px;
+      background: var(--accent);
+    }
+    & input[type='range'] {
+      position: absolute;
+      inset: 0;
+      appearance: none;
+      cursor: ew-resize;
+      height: 100%;
+      padding: 0;
+      border: none;
+      background: transparent;
+      &:focus-visible {
+        outline-offset: 5px;
+      }
+      &::-webkit-slider-thumb {
+        appearance: none;
+        width: var(--slot);
+        height: 9rem;
+        background: transparent;
+      }
+      &::-moz-range-thumb {
+        width: var(--slot);
+        height: 9rem;
+        border: none;
+        background: transparent;
+      }
+    }
+  }
+  & .consumption-key {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 16px;
+    & span {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    & i {
+      width: 14px;
+      height: 14px;
+    }
+  }
+  & [data-state='empty'] i {
+    height: 4px;
+    background: transparent;
+    border-top: 1px dashed var(--muted);
+  }
+  & [data-state='zero'] i {
+    height: 4px;
+    background: var(--deep);
+  }
+  & [data-state='unknown'] i {
+    height: 10px;
+    background: transparent;
+    border-block: 3px solid #924713;
+  }
+  & [data-state='partial'] i {
+    min-height: 8px;
+    background: repeating-linear-gradient(135deg, var(--accent) 0 3px, var(--tint) 3px 5px);
+  }
+}

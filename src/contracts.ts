@@ -220,6 +220,7 @@ export type Suggestions =
   { kind: 'closed' | 'unknown' | 'no-gap' | 'no-candidate' } | { kind: 'available'; items: MealSuggestion[] }
 export type ProfileInsights = {
   profileId: string
+  consumption?: Pick<Summary, 'date' | 'actual' | 'water'>[]
   current: WeeklyInsight
   previous: WeeklyInsight | null
   suggestions: Suggestions
@@ -290,6 +291,7 @@ export type Workspace = {
   calendarNutrition?: { profileId: string; days: Summary[] }
 }
 export type View = {
+  consumptionHistory?: true
   profileId?: string
   date: string
   from?: string

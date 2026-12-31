@@ -351,6 +351,7 @@ export const viewSchema = z
     healthJournal: z.literal(true).optional(),
     profileIds: z.array(workspaceIdSchema).max(64).optional(),
     calendarMode: z.enum(calendarModes).optional(),
+    consumptionHistory: z.literal(true).optional(),
   })
   .refine(
     (view) => rangeValid(view.from ?? view.date, view.to ?? view.date),

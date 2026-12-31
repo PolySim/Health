@@ -1191,6 +1191,60 @@ describe.skipIf(!pg.socket)('Domaine workspace sur PostgreSQL isolé', () => {
     })
   })
 
+  it('historique consommé : borne de 90 jours civils, réel et eau du seul profil demandé', async () => {
+    const h = await household('consumption-history', true)
+    const end = '2024-03-31' // Le réel ne peut être enregistré que pour une date passée ou courante.
+    const water = (date: string, profileId: string, ml: number) =>
+      runCommand(h.owner, { type: 'water', date, profileId, ml })
+    await water('2024-01-01', h.first, 901) // J-90 : exclu.
+    await water('2024-01-02', h.first, 101) // J-89 : inclus.
+    await water('2024-01-02', h.other, 202)
+    await water('2024-02-29', h.other, 303)
+    await water('2024-04-01', h.first, 902) // J+1 : exclu.
+    await water(end, h.first, 99)
+    await water(end, h.first, -99)
+    await confirm(h.owner, draftFor(h.portions.slice(0, 1), { date: '2024-03-02' }), 'planned-only')
+    await confirm(h.owner, draftFor(h.portions, { date: end }), 'consumed-history')
+    const atEnd = (profileId: string, consumptionHistory?: true) =>
+      getWorkspace(h.owner, { date: end, profileId, ...(consumptionHistory && { consumptionHistory }) })
+    const meals = (await atEnd(h.first)).meals
+    for (const [profileId, quantity] of [
+      [h.first, '75'],
+      [h.other, '50'],
+    ] as const) {
+      const meal = meals.find((m) => m.profileId === profileId)
+      if (!meal) throw new Error('Repas fictif absent.')
+      await runCommand(h.owner, {
+        type: 'actual',
+        id: meal.id,
+        version: meal.version,
+        status: 'done',
+        lines: h.lines(quantity),
+      })
+    }
+
+    const plain = await atEnd(h.first)
+    const first = await atEnd(h.first, true)
+    const other = await atEnd(h.other, true)
+    if (!plain.analysis || !first.analysis || !other.analysis) throw new Error('Bilan fictif absent.')
+    const { consumption, ...weekly } = first.analysis
+    expect(plain.analysis.consumption).toBeUndefined()
+    expect(weekly).toEqual(plain.analysis)
+    expect(first.insights).toEqual(plain.insights)
+    expect(consumption).toMatchObject([
+      { date: '2024-01-02', water: '101' },
+      { date: '2024-03-02', actual: { incomplete: [] }, water: null },
+      { date: end, actual: { values: { kcal: '75' }, incomplete: [] }, water: '0' },
+    ])
+    expect(consumption?.[1]?.actual.values).toEqual({})
+    expect(other.analysis.profileId).toBe(h.other)
+    expect(other.analysis.consumption).toMatchObject([
+      { date: '2024-01-02', water: '202' },
+      { date: '2024-02-29', water: '303' },
+      { date: end, actual: { values: { kcal: '50' }, incomplete: [] }, water: null },
+    ])
+  })
+
   it('T19 : filtrage des aliments, recettes et portions favorites ; aperçu et confirmation pour un seul profil', async () => {
     const h = await household('suggestions', true)
     await confirm(h.owner, draftFor(h.portions))

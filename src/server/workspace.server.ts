@@ -604,7 +604,9 @@ export async function getWorkspace(userId: string, view: View): Promise<Workspac
       const weekFrom = shiftDate(date, -6) ?? '0001-01-01'
       const previousFrom = shiftDate(date, -13)
       const previousTo = shiftDate(date, -7)
-      const historyFrom = previousFrom ?? weekFrom
+      const historyFrom = parsed.data.consumptionHistory
+        ? (shiftDate(date, -89) ?? '0001-01-01')
+        : (previousFrom ?? weekFrom)
       const own = await mealsFor(db, userId, [selected.id], historyFrom, date)
       const history = await summariesFor(db, userId, selected.id, historyFrom, date, own, catalog)
       const recorded = history.find((day) => day.date === date)
@@ -614,6 +616,9 @@ export async function getWorkspace(userId: string, view: View): Promise<Workspac
         current: weeklyInsight(history, weekFrom, date),
         previous: previousFrom && previousTo ? weeklyInsight(history, previousFrom, previousTo) : null,
         suggestions: mealSuggestions(summary, selected, catalog, favorites),
+      }
+      if (parsed.data.consumptionHistory) {
+        analysis.consumption = history.map(({ date, actual, water }) => ({ date, actual, water }))
       }
       // Conserver la plage demandée par les autres vues sans la laisser modifier le Bilan.
       const dated = recorded ? history : [...history, summary]
